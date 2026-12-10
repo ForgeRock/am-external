@@ -11,7 +11,7 @@
  * Header, with the fields enclosed by brackets [] replaced by your own identifying
  * information: "Portions copyright [year] [name of copyright owner]".
  *
- * Copyright 2021-2025 Ping Identity Corporation.
+ * Copyright 2021-2026 Ping Identity Corporation.
  */
 package org.forgerock.openam.auth.node.api;
 
@@ -20,6 +20,7 @@ import static java.util.Collections.emptyMap;
 import static java.util.Collections.singletonList;
 import static java.util.Map.of;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.forgerock.json.JsonValue.field;
 import static org.forgerock.json.JsonValue.json;
@@ -38,6 +39,13 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 public class NodeStateTest {
+
+    private static final NodeState EMPTY_STATE = new NodeState(
+        emptyList(),
+        state(of()),
+        state(of()),
+        state(of()),
+        Set.of());
 
     @Nested
     @DisplayName(value = "NodeState")
@@ -111,8 +119,83 @@ public class NodeStateTest {
         }
 
         @Nested
+        @DisplayName(value = "#getValue")
+        class GetValue {
+
+            @Test
+            @DisplayName(value = "state is not present it returns null")
+            public void testStateIsNotPresentItReturnsIsNull() {
+                assertThat(EMPTY_STATE.getValue("KEY_4")).isNull();
+            }
+
+            @Test
+            @DisplayName(value = "A null key causes a null pointer exception")
+            public void testKeyIsNull() {
+                assertThatNullPointerException().isThrownBy(() -> EMPTY_STATE.getValue(null))
+                        .withMessage("State key cannot be null");
+            }
+
+            @Test
+            @DisplayName(value = "state is in transient it retrieves state")
+            public void testStateIsInTransientItRetrievesState() {
+                NodeState nodeState = createTransientState(emptyList(), "KEY_1", "VALUE_1");
+                assertThat(nodeState.getValue("KEY_1")).isString().isEqualTo("VALUE_1");
+            }
+
+            @Test
+            @DisplayName(value = "state is in secure it retrieves state")
+            public void testStateIsInSecureItRetrievesState() {
+                NodeState nodeState = createSecureState(emptyList(), "KEY_1", "VALUE_1");
+                assertThat(nodeState.getValue("KEY_1")).isString().isEqualTo("VALUE_1");
+            }
+
+            @Test
+            @DisplayName(value = "state is in shared it retrieves state")
+            public void testStateIsInSharedItRetrievesState() {
+                NodeState nodeState = createSharedState(emptyList(), "KEY_1", "VALUE_1");
+                assertThat(nodeState.getValue("KEY_1")).isString().isEqualTo("VALUE_1");
+            }
+
+            @Nested
+            @DisplayName(value = "state is duplicated across state types")
+            class StateIsDuplicatedAcrossStateTypes {
+
+                @Test
+                @DisplayName(value = "state is in both transient, secure and shared it returns value from transient")
+                public void testStateIsInBothTransientSecureAndSharedItReturnsValueFromTransient() {
+                    NodeState nodeState = new NodeState(emptyList(),
+                            state(of("KEY_1", "VALUE_A")),
+                            state(of("KEY_1", "VALUE_B", "KEY_2", "VALUE_D")),
+                            state(of("KEY_1", "VALUE_C", "KEY_2", "VALUE_E")),
+                            Set.of());
+
+                    assertThat(nodeState.getValue("KEY_1")).isString().isEqualTo("VALUE_A");
+                }
+
+                @Test
+                @DisplayName(value = "state is in both secure and shared it returns value from secure")
+                public void testStateIsInBothSecureAndSharedItReturnsValueFromSecure() {
+                    NodeState nodeState = new NodeState(emptyList(),
+                            state(of("KEY_1", "VALUE_A")),
+                            state(of("KEY_1", "VALUE_B", "KEY_2", "VALUE_D")),
+                            state(of("KEY_1", "VALUE_C", "KEY_2", "VALUE_E")),
+                            Set.of());
+
+                    assertThat(nodeState.getValue("KEY_2")).isString().isEqualTo("VALUE_D");
+                }
+            }
+        }
+
+        @Nested
         @DisplayName(value = "#getObject")
         class Getobject {
+
+            @Test
+            @DisplayName(value = "null key is not allowed")
+            public void testKeyIsNull() {
+                assertThatNullPointerException()
+                        .isThrownBy(() -> EMPTY_STATE.getObject(null));
+            }
 
             @Nested
             @DisplayName(value = "state is duplicated across state types")
@@ -711,7 +794,7 @@ public class NodeStateTest {
         }
     }
 
-    private JsonValue state(Map<String, Object> state) {
+    private static JsonValue state(Map<String, Object> state) {
         return json(state);
     }
 

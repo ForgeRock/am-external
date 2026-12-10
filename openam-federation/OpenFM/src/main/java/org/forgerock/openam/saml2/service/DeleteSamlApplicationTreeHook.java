@@ -79,9 +79,13 @@ public class DeleteSamlApplicationTreeHook implements ConditionalTreeHook {
             logger.debug("Could not resolve samlApplication keys due to null request data");
             return null;
         }
-        String samlObjectKey = request.getQueryParams().getFirst(SAML_OBJECT_KEY_PARAM);
+        // When AM is the SP, the responseKey is the key to delete.
+        // When AM is the IdP, the samlObjectKey is the key to delete.
         String responseKey = request.getQueryParams().getFirst(RESPONSE_KEY_PARAM);
-        return isNotBlank(samlObjectKey) ? samlObjectKey : responseKey;
+        if (isNotBlank(responseKey)) {
+            return responseKey;
+        }
+        return request.getQueryParams().getFirst(SAML_OBJECT_KEY_PARAM);
     }
 
 }

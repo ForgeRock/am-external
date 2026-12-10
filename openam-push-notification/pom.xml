@@ -20,7 +20,7 @@
     <parent>
         <artifactId>openam-parent</artifactId>
         <groupId>org.forgerock.am</groupId>
-        <version>8.1.1</version>
+        <version>8.1.2</version>
     </parent>
 
     <properties>
@@ -94,13 +94,18 @@
             <groupId>org.forgerock.am</groupId>
             <artifactId>openam-devices</artifactId>
         </dependency>
+        <dependency>
+            <groupId>ch.qos.logback</groupId>
+            <artifactId>logback-classic</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <repositories>
         <repository>
             <id>forgerock-build-dependencies</id>
-            <name>ForgeRock Private Release Repository for AM 8.1.1</name>
-            <url>https://maven.forgerock.org/artifactory/forgerock-openam-8.1.1-dependencies</url>
+            <name>ForgeRock Private Release Repository for AM 8.1.2</name>
+            <url>https://maven.forgerock.org/artifactory/forgerock-openam-8.1.2-dependencies</url>
             <snapshots>
                 <enabled>false</enabled>
             </snapshots>

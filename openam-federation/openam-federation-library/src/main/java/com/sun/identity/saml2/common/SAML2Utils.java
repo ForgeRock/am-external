@@ -22,7 +22,7 @@
  * your own identifying information:
  * "Portions Copyrighted [year] [name of copyright owner]"
  *
- * Portions Copyrighted 2010-2025 Ping Identity Corporation.
+ * Portions Copyrighted 2010-2026 Ping Identity Corporation.
  * Portions Copyrighted 2014 Nomura Research Institute, Ltd
  */
 package com.sun.identity.saml2.common;
@@ -701,6 +701,15 @@ public class SAML2Utils extends SAML2SDKUtils {
                 LogUtil.error(Level.INFO, LogUtil.INVALID_SIGNATURE_ASSERTION, data, null);
                 throw new SAML2Exception(bundle.getString("assertionNotSigned"));
             }
+        }
+
+        // 4.2.3.8 Service Provider Grants or Denies Access to Principal defers to the 4.1.4.5 POST-Specific
+        // Processing Rules, so the same signature protection is required for the ECP profile (OPENAM-28808).
+        if (profileBinding.equals(SAML2Constants.PAOS) && !responseIsSigned && !allAssertionsSigned) {
+            debug.error(method + "neither the response nor all assertions are signed");
+            String[] data = { orgName, hostEntityId, idpEntityId };
+            LogUtil.error(Level.INFO, LogUtil.ECP_ASSERTION_NOT_SIGNED, data, null);
+            throw new SAML2Exception(bundle.getString("assertionNotSigned"));
         }
 
         return smap;

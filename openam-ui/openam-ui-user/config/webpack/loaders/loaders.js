@@ -24,16 +24,24 @@ const loaders = (extensions, loaders, includeNodeModules = false) => {
     const loaderKey = isArray(loaders) ? "use" : "loader";
     options[loaderKey] = loaders;
 
-        if (!includeNodeModules) {
-            options.exclude = {
-                and: [/node_modules/],
-                not: [
-                    /sanitize-html/,
-                    /sanitize-html\/node_modules/,
-                    /htmlparser2/,
-                    /nanoid/
-                ]
-            };
+    if (!includeNodeModules) {
+        options.exclude = {
+            and: [/node_modules/],
+            not: [
+                /deepmerge/,
+                /domelementtype/,
+                /dom-serializer/,
+                /domhandler/,
+                /domutils/,
+                /entities/,
+                /htmlparser2/,
+                /launder/,
+                /nanoid/,
+                /parse-srcset/,
+                /sanitize-html/,
+                /sanitize-html\/node_modules/
+            ]
+        };
     }
 
     return {

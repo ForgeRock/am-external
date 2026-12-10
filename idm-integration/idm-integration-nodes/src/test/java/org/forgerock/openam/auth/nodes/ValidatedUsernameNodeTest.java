@@ -28,6 +28,8 @@ import static org.forgerock.openam.integration.idm.IdmIntegrationService.OBJECT_
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
@@ -38,6 +40,7 @@ import java.util.stream.Stream;
 import javax.security.auth.callback.Callback;
 import javax.security.auth.callback.NameCallback;
 
+import org.forgerock.am.identity.application.ReservedUsernameValidator;
 import org.forgerock.json.JsonValue;
 import org.forgerock.openam.auth.node.api.Action;
 import org.forgerock.openam.auth.node.api.ExternalRequestContext;
@@ -82,6 +85,9 @@ public class ValidatedUsernameNodeTest {
 
     @Mock
     private IdmIntegrationService idmIntegrationService;
+
+    @Mock
+    private ReservedUsernameValidator reservedUsernameValidator;
 
     @Mock
     private PreferredLocales preferredLocales;
@@ -188,6 +194,98 @@ public class ValidatedUsernameNodeTest {
         assertThat(action.sharedState.isDefined(OBJECT_ATTRIBUTES)).isTrue();
         assertThat(action.sharedState.get(OBJECT_ATTRIBUTES).get(DEFAULT_IDM_IDENTITY_ATTRIBUTE).asString())
                 .isEqualTo("myuser");
+    }
+
+    @Test
+    void processWithReservedUsernameAndValidationDisabledShouldNotStoreAttribute() throws Exception {
+        // Given
+        JsonValue sharedState = json(object(
+                field(OBJECT_ATTRIBUTES, object(
+                        field(DEFAULT_IDM_IDENTITY_ATTRIBUTE, "test")
+                ))
+        ));
+        JsonValue transientState = json(object());
+        ResourceBundle resourceBundle = mock(ResourceBundle.class);
+        given(resourceBundle.getString("callback.username")).willReturn("Username");
+        given(preferredLocales.getBundleInPreferredLocale(any(), any())).willReturn(resourceBundle);
+        when(reservedUsernameValidator.isReservedUsername("amadmin")).thenReturn(true);
+
+        NameCallback callback = new NameCallback("Username");
+        callback.setName("amadmin");
+        Action action = node.process(getContext(singletonList(callback), sharedState, transientState));
+
+        // Then
+        assertThat(action.outcome).isEqualTo("outcome");
+        assertThat(action.callbacks).hasSize(0);
+        assertThat(action.sharedState.get("username").asString()).isEqualTo("amadmin");
+        assertThat(action.sharedState.get(OBJECT_ATTRIBUTES).get(DEFAULT_IDM_IDENTITY_ATTRIBUTE).asString())
+                .isEqualTo("test");
+        verify(idmIntegrationService, never()).storeAttributeInState(any(), any(), any());
+    }
+
+    @Test
+    void processWithReservedUsernameAndValidationEnabledShouldNotStoreAttribute() throws Exception {
+        // Given
+        JsonValue sharedState = json(object(
+                field(OBJECT_ATTRIBUTES, object(
+                        field(DEFAULT_IDM_IDENTITY_ATTRIBUTE, "test")
+                ))
+        ));
+        JsonValue transientState = json(object());
+        when(config.usernameAttribute()).thenReturn(DEFAULT_IDM_IDENTITY_ATTRIBUTE);
+        given(config.validateInput()).willReturn(true);
+        when(idmIntegrationService.getSchema(any(), any(), any())).thenReturn(new JsonValue(OBJECT_MAPPER.readValue(
+                ValidatedUsernameNodeTest.class.getResource("/ValidatedUsernameNode/idmSchema.json"), Map.class)));
+        when(idmIntegrationService.getValidationRequirements(any(), any(), any()))
+                .thenReturn(new JsonValue(OBJECT_MAPPER.readValue(
+                        ValidatedUsernameNodeTest.class.getResource("/ValidatedUsernameNode/idmPolicyRead.json"),
+                        Map.class)));
+        when(idmIntegrationService.validateInput(any(), any(), any(), any(), any(), any()))
+                .thenReturn(json(object(field("result", true))));
+        when(reservedUsernameValidator.isReservedUsername("amadmin")).thenReturn(true);
+
+        ValidatedUsernameCallback callback = new ValidatedUsernameCallback("Username", json(array()), false, List.of());
+        callback.setUsername("amadmin");
+        Action action = node.process(getContext(singletonList(callback), sharedState, transientState));
+
+        // Then
+        assertThat(action.callbacks).hasSize(0);
+        assertThat(action.sharedState.get("username").asString()).isEqualTo("amadmin");
+        assertThat(action.sharedState.get(OBJECT_ATTRIBUTES).get(DEFAULT_IDM_IDENTITY_ATTRIBUTE).asString())
+                .isEqualTo("test");
+        verify(idmIntegrationService, never()).storeAttributeInState(any(), any(), any());
+    }
+
+    @Test
+    void processWithReservedUsernameAndCustomUsernameAttributeShouldSkipOnlyThatAttribute() throws Exception {
+        // Given
+        JsonValue sharedState = json(object(
+                field(OBJECT_ATTRIBUTES, object(
+                        field("mail", "test")
+                ))
+        ));
+        JsonValue transientState = json(object());
+        when(config.usernameAttribute()).thenReturn("mail");
+        given(config.validateInput()).willReturn(true);
+        when(idmIntegrationService.getSchema(any(), any(), any())).thenReturn(new JsonValue(OBJECT_MAPPER.readValue(
+                ValidatedUsernameNodeTest.class.getResource("/ValidatedUsernameNode/idmSchema.json"), Map.class)));
+        when(idmIntegrationService.getValidationRequirements(any(), any(), any()))
+                .thenReturn(new JsonValue(OBJECT_MAPPER.readValue(
+                        ValidatedUsernameNodeTest.class.getResource("/ValidatedUsernameNode/idmPolicyRead.json"),
+                        Map.class)));
+        when(idmIntegrationService.validateInput(any(), any(), any(), any(), any(), any()))
+                .thenReturn(json(object(field("result", true))));
+        when(reservedUsernameValidator.isReservedUsername("amadmin")).thenReturn(true);
+
+        ValidatedUsernameCallback callback = new ValidatedUsernameCallback("Username", json(array()), false, List.of());
+        callback.setUsername("amadmin");
+        Action action = node.process(getContext(singletonList(callback), sharedState, transientState));
+
+        // Then
+        assertThat(action.callbacks).hasSize(0);
+        assertThat(action.sharedState.get("username").asString()).isEqualTo("amadmin");
+        assertThat(action.sharedState.get(OBJECT_ATTRIBUTES).get("mail").asString()).isEqualTo("test");
+        verify(idmIntegrationService, never()).storeAttributeInState(any(), any(), any());
     }
 
     @Test

@@ -31,8 +31,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
-import jakarta.inject.Inject;
-
 import org.apache.commons.lang3.NotImplementedException;
 import org.forgerock.am.trees.api.NodeRegistry;
 import org.forgerock.am.trees.api.NodeUpgrader;
@@ -64,9 +62,10 @@ import org.slf4j.LoggerFactory;
 import com.google.inject.assistedinject.Assisted;
 import com.iplanet.sso.SSOException;
 import com.sun.identity.sm.SMSException;
-import com.sun.identity.sm.ServiceConfig;
 import com.sun.identity.sm.ServiceSchema;
 import com.sun.identity.sm.ServiceSchemaManager;
+
+import jakarta.inject.Inject;
 
 /**
  * A collection provider for trees and their sub-configurations. Provides single-request CRUD operations for a tree and
@@ -269,9 +268,9 @@ public class ConfigProviderNodeCollectionProvider extends AuthTreeNodeCollection
     }
 
     @Override
-    protected JsonValue getJsonValue(String resourceId, String realm, ServiceConfig config, Context context)
-            throws InternalServerErrorException {
-        JsonValue value = super.getJsonValue(resourceId, realm, config, context);
+    protected JsonValue getJsonValue(String resourceId, String realm, ConfigurationAttributes attributes,
+            Context context) throws InternalServerErrorException {
+        JsonValue value = super.getJsonValue(resourceId, realm, attributes, context);
         JsonValue staticConfig = value.get(STATIC_CONFIG_NAME);
 
         if (staticConfig.isNotNull()) {

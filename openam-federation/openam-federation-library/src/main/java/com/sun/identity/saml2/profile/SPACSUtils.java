@@ -24,7 +24,7 @@
  *
  * $Id: SPACSUtils.java,v 1.48 2009/11/20 21:41:16 exu Exp $
  *
- * Portions Copyrighted 2010-2025 Ping Identity Corporation.
+ * Portions Copyrighted 2010-2026 Ping Identity Corporation.
  * Portions Copyrighted 2016 Nomura Research Institute, Ltd.
  */
 package com.sun.identity.saml2.profile;
@@ -1384,7 +1384,8 @@ public class SPACSUtils {
         }
 
         String assertionID=authnAssertion.getID();
-        if (respInfo.getProfileBinding().equals(SAML2Constants.HTTP_POST)) {
+        if (respInfo.getProfileBinding().equals(SAML2Constants.HTTP_POST)
+                || respInfo.getProfileBinding().equals(SAML2Constants.PAOS)) {
             SPCache.assertionByIDCache.put(assertionID, SAML2Constants.ONETIME);
             try {
                 if (isFailoverEnabled()) {

@@ -24,7 +24,7 @@
  *
  * $Id: FMEncProvider.java,v 1.5 2008/06/25 05:48:03 qcheng Exp $
  *
- * Portions Copyrighted 2014-2025 Ping Identity Corporation.
+ * Portions Copyrighted 2014-2026 Ping Identity Corporation.
  */
 package com.sun.identity.saml2.xmlenc;
 
@@ -45,7 +45,10 @@ import org.apache.xml.security.encryption.EncryptedData;
 import org.apache.xml.security.encryption.EncryptedKey;
 import org.apache.xml.security.encryption.XMLCipher;
 import org.apache.xml.security.encryption.XMLEncryptionException;
+import org.forgerock.guice.core.InjectorHolder;
 import org.forgerock.openam.federation.util.XmlSecurity;
+import org.forgerock.openam.feature.FeatureEnablementMonitor;
+import org.forgerock.openam.feature.Features;
 import org.forgerock.openam.utils.CollectionUtils;
 import org.forgerock.openam.utils.StringUtils;
 import org.slf4j.Logger;
@@ -95,6 +98,20 @@ public final class FMEncProvider implements EncProvider {
             entry(XMLCipher.TRIPLEDES, -1) // Skip key size check for 3DES for backwards compatibility
     );
 
+    /**
+     * Lists the key transport and key wrap algorithms accepted when decrypting an xenc:EncryptedKey while the
+     * {@code am.saml2.decryption.strict.key.transport.algorithms} feature is enabled. See OPENAM-29397.
+     */
+    private static final Set<String> SUPPORTED_KEY_TRANSPORT_ALGORITHMS = CollectionUtils.asSet(
+            XMLCipher.RSA_OAEP,
+            XMLCipher.RSA_OAEP_11,
+            XMLCipher.TRIPLEDES_KeyWrap,
+            XMLCipher.AES_128_KeyWrap,
+            XMLCipher.AES_192_KeyWrap,
+            XMLCipher.AES_256_KeyWrap);
+
+    private final Features features;
+
     static {
         XmlSecurity.init();
         String tmp = SystemConfigurationUtil.getProperty(
@@ -102,6 +119,14 @@ public final class FMEncProvider implements EncProvider {
         if ((tmp != null) && (tmp.equalsIgnoreCase("false"))) {
             encryptedKeyInKeyInfo = false;
         }
+    }
+
+    public FMEncProvider() {
+        this(InjectorHolder.getInstance(Features.class));
+    }
+
+    FMEncProvider(Features features) {
+        this.features = features;
     }
 
     @Override
@@ -366,8 +391,12 @@ public final class FMEncProvider implements EncProvider {
                 throw new SAML2Exception(SAML2SDKUtils.bundle.getString("noCipher"));
             }
 
-            return (SecretKey) getEncryptionKey(keyCipher, privateKeys, encryptedKey,
+            SecretKey secretKey = (SecretKey) getEncryptionKey(keyCipher, privateKeys, encryptedKey,
                     encryptedData.getEncryptionMethod().getAlgorithm());
+            if (secretKey == null) {
+                throw new SAML2Exception(SAML2SDKUtils.bundle.getString("failedDecryptingSecretKey"));
+            }
+            return secretKey;
         }
 
         return null;
@@ -454,6 +483,13 @@ public final class FMEncProvider implements EncProvider {
 
             Key encryptionKey = getEncryptionKey(keyCipher, privateKeys, encryptedKey,
                     encryptedData.getEncryptionMethod().getAlgorithm());
+            if (encryptionKey == null) {
+                // Substitute a random content encryption key so that key unwrap and data decryption failures
+                // follow the same error path. See OPENAM-29397.
+                logger.warn(classMethod + "Failed to unwrap the content encryption key with any of the decryption"
+                        + " keys; substituting a random key so the failure surfaces at data decryption");
+                encryptionKey = randomContentEncryptionKeyFallback(encryptedData.getEncryptionMethod().getAlgorithm());
+            }
 
             cipher = null;
             try {
@@ -532,7 +568,19 @@ public final class FMEncProvider implements EncProvider {
     private Key getEncryptionKey(XMLCipher cipher, Set<PrivateKey> privateKeys, EncryptedKey encryptedKey,
             String algorithm) throws SAML2Exception {
         final String classMethod = "FMEncProvider.getEncryptionKey";
-        logger.debug("{} : algorithm '{}'", classMethod, algorithm);
+        String keyTransportAlgorithm = encryptedKey.getEncryptionMethod() == null ? null
+                : encryptedKey.getEncryptionMethod().getAlgorithm();
+        logger.debug("{} : data encryption algorithm '{}', key transport algorithm '{}'", classMethod, algorithm,
+                keyTransportAlgorithm);
+
+        if (keyTransportAlgorithm == null || !SUPPORTED_KEY_TRANSPORT_ALGORITHMS.contains(keyTransportAlgorithm)) {
+            if (features.saml2StrictDecryptionKeyTransportAlgorithms().isEnabled()) {
+                logger.error("{} : key transport algorithm '{}' is not permitted for decryption", classMethod,
+                        keyTransportAlgorithm);
+                throw new SAML2Exception(SAML2SDKUtils.bundle.getString("unsupportedKeyAlg"));
+            }
+            keyTransportMonitor(keyTransportAlgorithm).checkMismatch(() -> true);
+        }
 
         String firstErrorCode = null;
         for (Key privateKey : privateKeys) {
@@ -548,12 +596,39 @@ public final class FMEncProvider implements EncProvider {
             try {
                 return cipher.decryptKey(encryptedKey, algorithm);
             } catch (XMLEncryptionException xee) {
-                logger.error(classMethod + "Failed to decrypt the secret key", xee);
+                logger.warn(classMethod + "Failed to decrypt the secret key", xee);
                 if (firstErrorCode == null) {
                     firstErrorCode = "failedDecryptingSecretKey";
                 }
             }
         }
-        throw new SAML2Exception(SAML2SDKUtils.bundle.getString(firstErrorCode));
+        // Key unwrap failed with every decryption key. The decrypt() path substitutes a random content encryption
+        // key instead (see decrypt()); getSecretKey() keeps the distinct error for its direct-key consumers.
+        logger.warn("{} : failed to unwrap the content encryption key with any of the decryption keys ({})",
+                classMethod, firstErrorCode);
+        return null;
+    }
+
+    /**
+     * Substitutes a freshly generated content encryption key of the declared algorithm's type and size, so that
+     * decryption failures follow a uniform error path. This fallback applies on the {@link #decrypt(String, Set)}
+     * path only: {@link #getSecretKey(String, Set)} keeps throwing because its callers consume the key directly.
+     * See OPENAM-29397.
+     */
+    private SecretKey randomContentEncryptionKeyFallback(String algorithm) throws SAML2Exception {
+        Integer dataEncStrength = SUPPORTED_DATA_ENCRYPTION_ALGORITHMS.get(algorithm);
+        String randomKeyAlgorithm = dataEncStrength != null ? algorithm : XMLCipher.AES_128;
+        return generateSecretKey(randomKeyAlgorithm, dataEncStrength != null && dataEncStrength > 0
+                ? dataEncStrength : 0);
+    }
+
+    private FeatureEnablementMonitor keyTransportMonitor(String keyTransportAlgorithm) {
+        // Bound the metric name space to three fixed buckets rather than deriving names from algorithm URIs.
+        String suffix = keyTransportAlgorithm == null ? "none"
+                : keyTransportAlgorithm.equals(XMLCipher.RSA_v1dot5) ? "rsa-1-5" : "other";
+        return features.saml2StrictDecryptionKeyTransportAlgorithms().monitor()
+                .name("internal.saml2.decryption.key.transport.usage." + suffix)
+                .description("Received EncryptedKey key transport algorithms that the strict allowlist would reject")
+                .build();
     }
 }

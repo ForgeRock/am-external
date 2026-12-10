@@ -49,6 +49,7 @@ import org.forgerock.openam.core.rest.sms.SmsResourceProviderContext;
 import org.forgerock.openam.core.sms.DefaultConfigService;
 import org.forgerock.openam.core.sms.SmsJsonConverter;
 import org.forgerock.openam.core.sms.SmsJsonConverterFactory;
+import org.forgerock.openam.feature.Features;
 import org.forgerock.openam.rest.RealmContext;
 import org.forgerock.openam.rest.resource.LocaleContext;
 import org.forgerock.openam.rest.resource.SSOTokenContext;
@@ -91,6 +92,8 @@ public class PageNodesCollectionProviderTest {
 
     @Mock
     private ServiceSchema serviceSchema;
+    @Mock
+    private Features features;
     @Mock
     private SmsJsonConverter jsonConverter;
     @Mock
@@ -142,6 +145,8 @@ public class PageNodesCollectionProviderTest {
 
     @BeforeEach
     void setUp() throws SMSException, SSOException, NodeProcessException {
+        when(features.smsCollectionUpdateRevisionEnabled()).thenReturn(
+                mock(org.forgerock.openam.feature.Feature.class, org.mockito.Answers.RETURNS_MOCKS));
         when(serviceSchema.getName()).thenReturn("PageNode");
         when(serviceSchema.getServiceName()).thenReturn("PageNode");
         when(serviceSchema.getVersion()).thenReturn("1.0");
@@ -215,7 +220,7 @@ public class PageNodesCollectionProviderTest {
         var dependencies = new SmsResourceProviderContext(AMResourceBundleCache.getInstance(),
                 Locale.getDefault(), jsonConverterFactory, dataStoreLookup, amAuthenticationManagerFactory,
                 authenticationTypesCache, schemaGeneratorFactory, serviceConfigManagerFactory,
-                serviceSchemaManagerFactory, defaultConfigService);
+                serviceSchemaManagerFactory, defaultConfigService, features);
 
         return new PageNodesCollectionProvider(dependencies, serviceSchema, serviceSchema,
                 nodeFactory, outcomeJsonConverter, scriptGenerator, pageNodeCollectionProviderUtils,

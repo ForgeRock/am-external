@@ -11,7 +11,7 @@
  * Header, with the fields enclosed by brackets [] replaced by your own identifying
  * information: "Portions copyright [year] [name of copyright owner]".
  *
- * Copyright 2016-2025 Ping Identity Corporation.
+ * Copyright 2016-2026 Ping Identity Corporation.
  */
 package org.forgerock.openam.services.push.dispatch;
 
@@ -20,23 +20,32 @@ import static org.forgerock.json.JsonValue.object;
 import static org.forgerock.openam.audit.context.AuditRequestContext.getAuditRequestContext;
 
 import java.util.Calendar;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
-import org.forgerock.am.cts.api.tokens.TokenFactory;
-import org.forgerock.json.JsonValue;
-import org.forgerock.json.resource.NotFoundException;
 import org.forgerock.am.cts.CTSPersistentStore;
 import org.forgerock.am.cts.api.tokens.Token;
+import org.forgerock.am.cts.api.tokens.TokenFactory;
+import org.forgerock.am.cts.api.tokens.TokenType;
 import org.forgerock.am.cts.exceptions.CoreTokenException;
 import org.forgerock.am.cts.utils.JSONSerialisation;
+import org.forgerock.json.JsonValue;
+import org.forgerock.json.resource.BadRequestException;
+import org.forgerock.json.resource.NotFoundException;
+import org.forgerock.openam.feature.Feature;
+import org.forgerock.openam.feature.FeatureEnablementMonitor;
 import org.forgerock.openam.services.push.MessageId;
 import org.forgerock.openam.services.push.dispatch.handlers.ClusterMessageHandler;
 import org.forgerock.openam.services.push.dispatch.predicates.Predicate;
 import org.forgerock.openam.services.push.dispatch.predicates.PredicateNotMetException;
 import org.forgerock.am.cts.api.tokens.CoreTokenField;
-import org.forgerock.am.cts.api.tokens.TokenType;
+import org.forgerock.openam.services.push.dispatch.predicates.PushMessageChallengeResponsePredicate;
 import org.forgerock.openam.services.push.dispatch.predicates.PushNumberChallengeResponsePredicate;
+import org.forgerock.openam.services.push.dispatch.predicates.SignedJwtVerificationPredicate;
+import org.forgerock.openam.services.push.sns.SnsRegistrationPredicate;
 import org.forgerock.openam.utils.JsonValueBuilder;
 import org.forgerock.openam.utils.StringUtils;
 import org.forgerock.openam.utils.Time;
@@ -58,7 +67,7 @@ import com.google.common.cache.Cache;
  * response comes from the same machine as the initiating message (i.e. used when the <code>#handle()</code> is be sent
  * to the same machine that issued the <code>#expect()</code>); and the CTS, used for communicating between machines
  * within a cluster (i.e. used when the <code>#handle()</code> will be called from a different machine to the one which
- * called <code>#expect()</code>.</p>
+ * called <code>#expect()</code>).</p>
  *
  * <p>Later, the MessageDispatcher may be asked to handle a message with a messageId and its JsonValue contents.</p>
  *
@@ -87,12 +96,25 @@ public class MessageDispatcher {
     private static final boolean CACHE_LOCALLY = true;
     private static final boolean DONT_CACHE_LOCALLY = false;
 
+    static final Set<String> BUILT_IN_PREDICATE_CLASSES = Set.of(
+            PushMessageChallengeResponsePredicate.class.getCanonicalName(),
+            SignedJwtVerificationPredicate.class.getCanonicalName(),
+            PushNumberChallengeResponsePredicate.class.getCanonicalName(),
+            SnsRegistrationPredicate.class.getCanonicalName()
+    );
+
+    private final Set<String> loggedUnknownPredicateWarnings = ConcurrentHashMap.newKeySet();
+
     private final Cache<MessageId, MessagePromise> cache;
     private final Logger debug = LoggerFactory.getLogger(MessageDispatcher.class);
     private final CTSPersistentStore ctsPersistentStore;
     private final JSONSerialisation jsonSerialisation;
     private final int timeout;
     private final TokenFactory tokenFactory;
+    private final Feature pushPredicateAllowlist;
+    private final Set<String> effectiveAllowlist;
+    private final FeatureEnablementMonitor allowlistMonitor;
+    private final String realm;
 
     /**
      * A message dispatcher which holds a Cache (a timeout-based Map) which contains the
@@ -103,15 +125,28 @@ public class MessageDispatcher {
      * @param jsonSerialisation for understanding JSON objects.
      * @param timeout the length of time a message will be valid in the cache/stored in the CTS.
      * @param tokenFactory A TokenFactory instance.
+     * @param pushPredicateAllowlist Feature flag controlling allowlist enforcement.
+     * @param additionalAllowedPredicateClasses Customer-configured predicate class names to permit beyond the
+     *                                          built-in set.
+     * @param realm The realm for which this dispatcher was created; used in log messages.
      */
     public MessageDispatcher(Cache<MessageId, MessagePromise> dispatch,
             CTSPersistentStore ctsPersistentStore, JSONSerialisation jsonSerialisation, int timeout,
-            TokenFactory tokenFactory) {
+            TokenFactory tokenFactory, Feature pushPredicateAllowlist,
+            Set<String> additionalAllowedPredicateClasses, String realm) {
         this.cache = dispatch;
         this.ctsPersistentStore = ctsPersistentStore;
         this.jsonSerialisation = jsonSerialisation;
         this.timeout = timeout;
         this.tokenFactory = tokenFactory;
+        this.pushPredicateAllowlist = pushPredicateAllowlist;
+        this.realm = realm;
+
+        Set<String> combined = new HashSet<>(BUILT_IN_PREDICATE_CLASSES);
+        combined.addAll(additionalAllowedPredicateClasses);
+        this.effectiveAllowlist = Collections.unmodifiableSet(combined);
+
+        this.allowlistMonitor = createAllowlistMonitor(pushPredicateAllowlist);
     }
 
     /**
@@ -122,9 +157,10 @@ public class MessageDispatcher {
      * @param messageHandler The handler that will manipulate the clustered version of this message.
      * @throws NotFoundException If the provided messageId was not found.
      * @throws PredicateNotMetException If any expected-successful predicate fails.
+     * @throws BadRequestException If the allowlist is enabled and an unknown predicate class name is detected.
      */
     public void handle(MessageId messageId, JsonValue content, ClusterMessageHandler messageHandler)
-            throws NotFoundException, PredicateNotMetException {
+            throws NotFoundException, PredicateNotMetException, BadRequestException {
         Reject.ifNull(content);
         Reject.ifNull(messageId);
         MessagePromise messagePromise = cache.getIfPresent(messageId);
@@ -230,10 +266,10 @@ public class MessageDispatcher {
 
     private void handlePushResponseUsingCts(JsonValue content, MessageId messageId,
             ClusterMessageHandler messageHandler) throws CoreTokenException, NotFoundException, ClassNotFoundException,
-            PredicateNotMetException {
+            PredicateNotMetException, BadRequestException {
         Token coreToken = ctsPersistentStore.read(messageId.toString());
 
-        if (coreToken == null) {
+        if (coreToken == null || !TokenType.PUSH.equals(coreToken.getType())) {
             debug.warn("Cache was asked to handle {} but never expected it.", messageId);
             throw new NotFoundException("Unable to find token with id " + messageId + " in CTS.");
         }
@@ -251,8 +287,24 @@ public class MessageDispatcher {
 
         for (Map.Entry<String, Object> entry : predicates.entrySet()) {
             String className = entry.getKey();
+
+            allowlistMonitor.checkMismatch(() -> !effectiveAllowlist.contains(className));
+
+            if (!effectiveAllowlist.contains(className)) {
+                if (pushPredicateAllowlist.isEnabled()) {
+                    debug.error("Allowlist violation in realm {}: rejected predicate class {} for message {}.",
+                            realm, className, messageId);
+                    throw new BadRequestException("Push request rejected.");
+                } else if (loggedUnknownPredicateWarnings.add(className)) {
+                    debug.warn("am.push.predicate.allowlist: Predicate class {} in realm {} is not on the push"
+                                    + " predicate allowlist.",
+                            className, realm);
+                }
+            }
+
             Predicate pred = jsonSerialisation.deserialise((String) entry.getValue(),
-                            Class.forName(className).asSubclass(Predicate.class));
+                            Class.forName(className, false, MessageDispatcher.class.getClassLoader())
+                                    .asSubclass(Predicate.class));
             if (!pred.perform(content)) {
                 if (pred instanceof PushNumberChallengeResponsePredicate) {
                     messageHandler.update(coreToken, content);
@@ -263,6 +315,19 @@ public class MessageDispatcher {
         }
 
         messageHandler.update(coreToken, content);
+    }
+
+    private FeatureEnablementMonitor createAllowlistMonitor(Feature feature) {
+        try {
+            return feature.monitor()
+                    .name("internal.push.predicate.allowlist.violation")
+                    .description("Counts push predicate blob keys not in the configured allowlist.")
+                    .build();
+        } catch (UnsupportedOperationException e) {
+            debug.warn("Push predicate allowlist monitoring is unavailable for realm {}; "
+                    + "mismatch counts will not be recorded.", realm, e);
+            return mismatchSupplier -> { };
+        }
     }
 
     private void storeInCTS(MessagePromise messagePromise, int timeout) throws CoreTokenException {

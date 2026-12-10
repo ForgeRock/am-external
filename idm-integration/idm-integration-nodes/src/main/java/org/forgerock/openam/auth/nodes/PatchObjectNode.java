@@ -11,7 +11,7 @@
  * Header, with the fields enclosed by brackets [] replaced by your own identifying
  * information: "Portions copyright [year] [name of copyright owner]".
  *
- * Copyright 2019-2025 Ping Identity Corporation.
+ * Copyright 2019-2026 Ping Identity Corporation.
  */
 package org.forgerock.openam.auth.nodes;
 
@@ -40,6 +40,7 @@ import java.util.Set;
 
 import jakarta.inject.Inject;
 
+import org.forgerock.am.identity.application.ReservedUsernameValidator;
 import org.forgerock.json.JsonPointer;
 import org.forgerock.json.JsonValue;
 import org.forgerock.json.resource.ResourceException;
@@ -122,6 +123,7 @@ public class PatchObjectNode implements Node {
     private final Logger logger = LoggerFactory.getLogger(PatchObjectNode.class);
     private final Realm realm;
     private final IdmIntegrationService idmIntegrationService;
+    private final ReservedUsernameValidator reservedUsernameValidator;
 
 
     /**
@@ -129,14 +131,17 @@ public class PatchObjectNode implements Node {
      * @param config Node configuration.
      * @param realm The realm context.
      * @param idmIntegrationService Service stub for the IDM integration service.
+     * @param reservedUsernameValidator Validator used to detect reserved usernames.
      */
     @Inject
     public PatchObjectNode(@Assisted PatchObjectNode.Config config,
             @Assisted Realm realm,
-            IdmIntegrationService idmIntegrationService) {
+            IdmIntegrationService idmIntegrationService,
+            ReservedUsernameValidator reservedUsernameValidator) {
         this.config = config;
         this.realm = realm;
         this.idmIntegrationService = idmIntegrationService;
+        this.reservedUsernameValidator = reservedUsernameValidator;
     }
 
     @Override
@@ -172,6 +177,13 @@ public class PatchObjectNode implements Node {
                 if (fieldsToPatch.get(fieldPointer) != null) {
                     fieldsToPatch.remove(fieldPointer);
                 }
+            }
+
+            JsonValue identityValue = fieldsToPatch.get(config.identityAttribute());
+            if (identityValue.isString()
+                    && reservedUsernameValidator.isReservedUsername(identityValue.asString())) {
+                logger.warn("Not patching identity attribute because it refers to a reserved user");
+                return goTo(PatchObjectNode.PatchObjectOutcome.FAILURE.name()).build();
             }
 
             if (fieldsToPatch.size() == 0) {

@@ -23,8 +23,6 @@ import static org.forgerock.json.JsonValue.object;
 import java.util.List;
 import java.util.Optional;
 
-import jakarta.inject.Inject;
-
 import org.forgerock.am.trees.api.NodeRegistry;
 import org.forgerock.am.trees.api.NodeUpgrader;
 import org.forgerock.api.annotations.CollectionProvider;
@@ -50,8 +48,9 @@ import org.forgerock.util.promise.Promise;
 
 import com.google.inject.assistedinject.Assisted;
 import com.sun.identity.sm.SchemaType;
-import com.sun.identity.sm.ServiceConfig;
 import com.sun.identity.sm.ServiceSchema;
+
+import jakarta.inject.Inject;
 
 /**
  * A collection provider for trees and their sub-configurations. Provides single-request CRUD operations for a tree and
@@ -78,9 +77,9 @@ public class PageNodesCollectionProvider extends AuthTreeNodeCollectionProvider 
     }
 
     @Override
-    protected JsonValue getJsonValue(String resourceId, String realm, ServiceConfig config, Context context)
-            throws InternalServerErrorException {
-        JsonValue fromSms = super.getJsonValue(resourceId, realm, config, context);
+    protected JsonValue getJsonValue(String resourceId, String realm, ConfigurationAttributes attributes,
+            Context context) throws InternalServerErrorException {
+        JsonValue fromSms = super.getJsonValue(resourceId, realm, attributes, context);
         return pageNodeCollectionProviderUtils.getJsonValue(fromSms);
     }
 

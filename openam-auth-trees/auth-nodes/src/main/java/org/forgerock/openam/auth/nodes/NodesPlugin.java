@@ -57,7 +57,7 @@ public class NodesPlugin extends AbstractNodeAmPlugin {
      * N.B. If upgrading this version you must ensure that the amPluginService version in the latest.groovy
      * FBC upgrade rules file is kept in sync.
      */
-    public static final String NODES_PLUGIN_VERSION = "45.0.0";
+    public static final String NODES_PLUGIN_VERSION = "45.1.0";
 
     @Override
     public String getPluginVersion() {
@@ -257,6 +257,7 @@ public class NodesPlugin extends AbstractNodeAmPlugin {
                 .put("42.0.0", List.of(PolicyDecisionNode.class))
                 .put("43.0.0", List.of(AppPolicyDecisionNode.class))
                 .put("44.0.0", List.of(WebAuthnAuthenticationNodeV2.class, WebAuthnRegistrationNodeV2.class))
+                .put("45.1.0", List.of(LdapDecisionNodeV2.class))
                 .build();
     }
 }

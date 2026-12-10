@@ -34,6 +34,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 import java.util.Map;
@@ -131,7 +132,8 @@ public class Saml2NodeTest {
         setupSuccessfulFederation();
 
         // When
-        Action action = node.process(getContext(Map.of(SAML_OBJECT_KEY_PARAM, new String[]{"storage-key"})));
+        Action action = node.process(getContext(Map.of(SAML_OBJECT_KEY_PARAM, new String[]{"storage-key"},
+                RESPONSE_KEY, new String[]{"storage-key"})));
 
         // Then
         assertThat(action.identifiedIdentity).isPresent();
@@ -144,7 +146,8 @@ public class Saml2NodeTest {
         given(identityService.doesIdentityExist("universalId")).willReturn(false);
 
         // When
-        Action action = node.process(getContext(Map.of(SAML_OBJECT_KEY_PARAM, new String[]{"storage-key"})));
+        Action action = node.process(getContext(Map.of(SAML_OBJECT_KEY_PARAM, new String[]{"storage-key"},
+                RESPONSE_KEY, new String[]{"storage-key"})));
 
         // Then
         assertThat(action.identifiedIdentity).isEmpty();
@@ -203,17 +206,64 @@ public class Saml2NodeTest {
     @Test
     void shouldThrowExceptionIfTheSamlDataIsMissing() throws Exception {
         String keyValue = "storage-key";
-        assertThatThrownBy(() -> node.process(getContext(singletonMap(SAML_OBJECT_KEY_PARAM, new String[]{keyValue}))))
+        assertThatThrownBy(() -> node.process(getContext(singletonMap(RESPONSE_KEY, new String[]{keyValue}))))
                 .isInstanceOf(NodeProcessException.class)
                 .hasMessageContaining("response not found");
     }
 
+    // An IdP application journey / SAML proxy flow carries an inbound samlObjectKey identifying the application
+    // context. Without a responsekey this is not a return from this node's own SAML flow, so the node must
+    // initiate a new SSO request rather than treat the key as response data.
     @Test
-    void shouldFallbackToResponseKeyWhenSamlObjectKeyNotFound() throws Exception {
+    void shouldInitiateSsoGivenOnlySamlObjectKeyPresent() throws Exception {
         // Given
-        SAMLData samlData = createSAMLData();
-        given(responseUtils.readSAMLData("saml-key")).willReturn(null);
-        given(responseUtils.readSAMLData("response-key")).willReturn(samlData);
+        IDPSSODescriptorType idpDescriptor = new IDPSSODescriptorType();
+        given(metaManager.getIDPSSODescriptor(any(), any())).willReturn(idpDescriptor);
+        SPSSODescriptorType spDescriptor = new SPSSODescriptorType();
+        given(metaManager.getSPSSODescriptor(any(), any())).willReturn(spDescriptor);
+        mockConfig();
+        Callback callback = mock(Callback.class);
+        given(ssoInitiator.initiateSso(any(), any(), any(), any(), any(), any())).willReturn(callback);
+
+        // When
+        Action action = node.process(getContext(Map.of(
+                SAML_OBJECT_KEY_PARAM, new String[]{"inbound-context-key"})));
+
+        // Then
+        assertThat(action.callbacks).isNotEmpty().containsOnly(callback);
+        verify(responseUtils, never()).readSAMLData(any());
+    }
+
+    // The presence of data for the samlObjectKey does not make the request a SAML response return; the
+    // responsekey parameter is the indicator of a response return.
+    @Test
+    void shouldInitiateSsoGivenOnlySamlObjectKeyPresentAndDataExistsForIt() throws Exception {
+        // Given
+        IDPSSODescriptorType idpDescriptor = new IDPSSODescriptorType();
+        given(metaManager.getIDPSSODescriptor(any(), any())).willReturn(idpDescriptor);
+        SPSSODescriptorType spDescriptor = new SPSSODescriptorType();
+        given(metaManager.getSPSSODescriptor(any(), any())).willReturn(spDescriptor);
+        mockConfig();
+        Callback callback = mock(Callback.class);
+        given(ssoInitiator.initiateSso(any(), any(), any(), any(), any(), any())).willReturn(callback);
+        given(responseUtils.readSAMLData(any())).willReturn(createSAMLData());
+
+        // When
+        Action action = node.process(getContext(Map.of(
+                SAML_OBJECT_KEY_PARAM, new String[]{"inbound-context-key"})));
+
+        // Then
+        assertThat(action.callbacks).isNotEmpty().containsOnly(callback);
+        verify(responseUtils, never()).readSAMLData(any());
+    }
+
+    // Mirrors a return into a pinned IdP application journey, where the request carries the inbound
+    // application-context key as well as this node's own response key.
+    @Test
+    void shouldReadOnlyResponseKeyGivenBothKeysPresent() throws Exception {
+        // Given
+        SAMLData responseData = createSAMLData();
+        given(responseUtils.readSAMLData("response-key")).willReturn(responseData);
         Saml2SsoResult ssoResult = ssoResult("universalId", false);
         given(identityService.getIdentityName(ssoResult.getUniversalId())).willReturn("userId");
         given(identityService.doesIdentityExist("universalId")).willReturn(true);
@@ -222,18 +272,20 @@ public class Saml2NodeTest {
 
         // When
         Action action = node.process(getContext(Map.of(
-                SAML_OBJECT_KEY_PARAM, new String[]{"saml-key"},
+                SAML_OBJECT_KEY_PARAM, new String[]{"context-key", "response-key"},
                 RESPONSE_KEY, new String[]{"response-key"})));
 
         // Then
         assertThat(action.outcome).isEqualTo(ACCOUNT_EXISTS.name());
+        assertThat(action.sessionProperties).containsEntry("cacheKey", "response-key");
+        verify(responseUtils, never()).readSAMLData("context-key");
     }
 
     @Test
     void shouldProcessSaml2ResponseOnSecondCall() throws Exception {
         setupSuccessfulFederation();
 
-        Action action = node.process(getContext(singletonMap(SAML_OBJECT_KEY_PARAM, new String[]{"storage-key"})));
+        Action action = node.process(getContext(singletonMap(RESPONSE_KEY, new String[]{"storage-key"})));
 
         verify(cookieUtils).addCookieToResponseForRequestDomains(servletRequest, servletResponse, AM_LOCATION_COOKIE,
                 "", 0);
@@ -251,7 +303,7 @@ public class Saml2NodeTest {
         given(responseUtils.mapSamlAttributes(any(), eq("sp-entity-id"), eq("idp-entity-id"), any(), any()))
                 .willReturn(ImmutableMap.of("badger", singleton("weasel"), "otter", singleton("mink")));
 
-        Action action = node.process(getContext(singletonMap(SAML_OBJECT_KEY_PARAM, new String[]{"storage-key"})));
+        Action action = node.process(getContext(singletonMap(RESPONSE_KEY, new String[]{"storage-key"})));
 
         assertThat(action.sharedState).hasArray("userInfo/attributes/badger").contains("weasel");
         assertThat(action.sharedState).hasArray("userInfo/attributes/otter").contains("mink");
@@ -263,7 +315,7 @@ public class Saml2NodeTest {
         given(responseUtils.mapSamlAttributes(any(), eq("sp-entity-id"), eq("idp-entity-id"), any(), any()))
                 .willReturn(ImmutableMap.of("badger", singleton("weasel"), "otter", singleton("mink")));
 
-        Action action = node.process(getContext(singletonMap(SAML_OBJECT_KEY_PARAM, new String[]{"storage-key"})));
+        Action action = node.process(getContext(singletonMap(RESPONSE_KEY, new String[]{"storage-key"})));
 
         assertThat(action.outcome).isEqualTo(NO_ACCOUNT.name());
         assertThat(action.sharedState).hasArray("userInfo/attributes/badger").contains("weasel");
@@ -276,7 +328,7 @@ public class Saml2NodeTest {
         given(responseUtils.mapSamlAttributes(any(), eq("sp-entity-id"), eq("idp-entity-id"), any(), any()))
                 .willReturn(singletonMap("mail", singleton("test@example.com")));
 
-        Action action = node.process(getContext(singletonMap(SAML_OBJECT_KEY_PARAM, new String[]{"storage-key"})));
+        Action action = node.process(getContext(singletonMap(RESPONSE_KEY, new String[]{"storage-key"})));
 
         assertThat(action.sharedState).hasArray("userInfo/attributes/mail").contains("test@example.com");
         assertThat(action.sharedState).stringAt("emailAddress").contains("test@example.com");
@@ -288,7 +340,7 @@ public class Saml2NodeTest {
         given(responseUtils.mapSamlAttributes(any(), eq("sp-entity-id"), eq("idp-entity-id"), any(), any()))
                 .willReturn(ImmutableMap.of("badger", singleton("weasel"), "otter", singleton("mink")));
 
-        Action action = node.process(getContext(singletonMap(SAML_OBJECT_KEY_PARAM, new String[]{"storage-key"})));
+        Action action = node.process(getContext(singletonMap(RESPONSE_KEY, new String[]{"storage-key"})));
 
         assertThat(action.sessionProperties)
                 .containsEntry("SessionIndex", "session-index")
@@ -303,7 +355,7 @@ public class Saml2NodeTest {
         given(responseUtils.mapSamlAttributes(any(), eq("sp-entity-id"), eq("idp-entity-id"), any(), any()))
                 .willReturn(ImmutableMap.of("badger", singleton("weasel"), "otter", singleton("mink")));
 
-        Action action = node.process(getContext(singletonMap(SAML_OBJECT_KEY_PARAM, new String[]{"storage-key"})));
+        Action action = node.process(getContext(singletonMap(RESPONSE_KEY, new String[]{"storage-key"})));
 
         assertThat(action.sessionProperties)
                 .containsEntry("isTransient", "true");
@@ -315,7 +367,7 @@ public class Saml2NodeTest {
         given(responseUtils.mapSamlAttributes(any(), eq("sp-entity-id"), eq("idp-entity-id"), any(), any()))
                 .willReturn(ImmutableMap.of("badger", singleton("weasel"), "otter", singleton("mink")));
 
-        Action action = node.process(getContext(singletonMap(SAML_OBJECT_KEY_PARAM, new String[]{"storage-key"})));
+        Action action = node.process(getContext(singletonMap(RESPONSE_KEY, new String[]{"storage-key"})));
 
         assertThat(action.sharedState).hasObject("userInfo/attributes")
                 .containsFields("badger", "otter")
@@ -329,7 +381,7 @@ public class Saml2NodeTest {
         given(identityService.doesIdentityExist("universalId")).willReturn(false);
 
         // When
-        Action action = node.process(getContext(singletonMap(SAML_OBJECT_KEY_PARAM, new String[]{"storage-key"})));
+        Action action = node.process(getContext(singletonMap(RESPONSE_KEY, new String[]{"storage-key"})));
 
         // Then
         assertThat(action.outcome).isEqualTo("NO_ACCOUNT");
@@ -340,7 +392,7 @@ public class Saml2NodeTest {
         given(responseUtils.readSAMLData(any())).willThrow(SAML2TokenRepositoryException.class);
 
         assertThatThrownBy(() -> {
-            Action action = node.process(getContext(singletonMap(SAML_OBJECT_KEY_PARAM, new String[]{"storage-key"})));
+            Action action = node.process(getContext(singletonMap(RESPONSE_KEY, new String[]{"storage-key"})));
 
             verify(cookieUtils).addCookieToResponseForRequestDomains(servletRequest, servletResponse,
                     AM_LOCATION_COOKIE, "", 0);
@@ -367,6 +419,7 @@ public class Saml2NodeTest {
 
             // When
             action = node.process(getContext(Map.of(SAML_OBJECT_KEY_PARAM, new String[]{"storage-key"},
+                    RESPONSE_KEY, new String[]{"storage-key"},
                     "RelayState", new String[]{"http://relay-state.com"})));
         }
         // Then
@@ -391,6 +444,7 @@ public class Saml2NodeTest {
 
             // When
             action = node.process(getContext(Map.of(SAML_OBJECT_KEY_PARAM, new String[]{"storage-key"},
+                    RESPONSE_KEY, new String[]{"storage-key"},
                     "RelayState", new String[]{"http://relay-state.com"})));
         }
         // Then
@@ -413,6 +467,7 @@ public class Saml2NodeTest {
 
             // When / Then
             assertThatThrownBy(() -> node.process(getContext(Map.of(SAML_OBJECT_KEY_PARAM, new String[]{"storage-key"},
+                    RESPONSE_KEY, new String[]{"storage-key"},
                     "RelayState", new String[]{"http://relay-state.com"}))))
                     .isInstanceOf(NodeProcessException.class)
                     .hasMessage("Unable to complete SAML2 authentication, the RelayState is invalid");
@@ -436,7 +491,7 @@ public class Saml2NodeTest {
                 .willReturn(new Saml2SsoResult("universalId", null, emptySet(), false));
 
         // When / Then
-        Action action = node.process(getContext(singletonMap(SAML_OBJECT_KEY_PARAM, new String[]{"storage-key"})));
+        Action action = node.process(getContext(singletonMap(RESPONSE_KEY, new String[]{"storage-key"})));
         assertThat(action.errorMessage)
                 .isEqualTo("Configured IDP \"idp-entity-id\" does not match IDP from the assertion"
                         + " \"mismatched-idp-entity-id\"");
@@ -459,7 +514,8 @@ public class Saml2NodeTest {
                 .willReturn(ssoResult);
 
         // When
-        Action action = node.process(getContext(Map.of(SAML_OBJECT_KEY_PARAM, new String[]{"storage-key"})));
+        Action action = node.process(getContext(Map.of(SAML_OBJECT_KEY_PARAM, new String[]{"storage-key"},
+                RESPONSE_KEY, new String[]{"storage-key"})));
 
         // Then
         assertThat(action.identifiedIdentity).isPresent();

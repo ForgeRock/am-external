@@ -11,13 +11,14 @@
  * Header, with the fields enclosed by brackets [] replaced by your own identifying
  * information: "Portions copyright [year] [name of copyright owner]".
  *
- * Copyright 2019-2025 Ping Identity Corporation.
+ * Copyright 2019-2026 Ping Identity Corporation.
  */
 package org.forgerock.openam.auth.nodes;
 
 import static java.util.stream.Collectors.toList;
 import static org.forgerock.json.resource.ResourceResponse.FIELD_CONTENT_ID;
 import static org.forgerock.openam.auth.node.api.Action.goTo;
+import static org.forgerock.openam.auth.node.api.SharedStateConstants.USERNAME;
 import static org.forgerock.openam.auth.nodes.AcceptTermsAndConditionsNode.TERMS_ACCEPTED;
 import static org.forgerock.openam.auth.nodes.AcceptTermsAndConditionsNode.TERMS_VERSION;
 import static org.forgerock.openam.auth.nodes.helpers.IdmIntegrationHelper.getSchema;
@@ -31,6 +32,7 @@ import java.util.ResourceBundle;
 
 import jakarta.inject.Inject;
 
+import org.forgerock.am.identity.application.ReservedUsernameValidator;
 import org.forgerock.json.JsonValue;
 import org.forgerock.json.resource.ResourceException;
 import org.forgerock.openam.annotations.sm.Attribute;
@@ -38,6 +40,7 @@ import org.forgerock.openam.auth.node.api.Action;
 import org.forgerock.openam.auth.node.api.InputState;
 import org.forgerock.openam.auth.node.api.Node;
 import org.forgerock.openam.auth.node.api.NodeProcessException;
+import org.forgerock.openam.auth.node.api.NodeState;
 import org.forgerock.openam.auth.node.api.StaticOutcomeProvider;
 import org.forgerock.openam.auth.node.api.TreeContext;
 import org.forgerock.openam.core.realms.Realm;
@@ -81,21 +84,24 @@ public class CreateObjectNode implements Node {
     private final Logger logger = LoggerFactory.getLogger(CreateObjectNode.class);
     private final Realm realm;
     private final IdmIntegrationService idmIntegrationService;
-
+    private final ReservedUsernameValidator reservedUsernameValidator;
 
     /**
      * Constructs a new CreateObjectNode instance.
      * @param config Node configuration.
      * @param realm The realm context.
      * @param idmIntegrationService Service stub for the IDM integration service.
+     * @param reservedUsernameValidator Validator used to reject reserved usernames.
      */
     @Inject
     public CreateObjectNode(@Assisted CreateObjectNode.Config config,
             @Assisted Realm realm,
-            IdmIntegrationService idmIntegrationService) {
+            IdmIntegrationService idmIntegrationService,
+            ReservedUsernameValidator reservedUsernameValidator) {
         this.config = config;
         this.realm = realm;
         this.idmIntegrationService = idmIntegrationService;
+        this.reservedUsernameValidator = reservedUsernameValidator;
     }
 
     @Override
@@ -112,6 +118,12 @@ public class CreateObjectNode implements Node {
         JsonValue newObject = mapContextToObject(context);
 
         if (objectHasAllRequiredFields(context, newObject)) {
+            NodeState nodeState = context.getStateFor(this);
+            JsonValue username = nodeState.getValue(USERNAME);
+            if (username.isNotNull() && reservedUsernameValidator.isReservedUsername(username.asString())) {
+                logger.warn("Refusing to create {} with a reserved username", context.identityResource);
+                return goTo(CreateObjectOutcome.FAILURE.name()).build();
+            }
             try {
                 String objectType = context.identityResource;
                 logger.debug("Creating {}", objectType);
@@ -182,6 +194,7 @@ public class CreateObjectNode implements Node {
             List<InputState> inputs = listSchemaProperties(schema).stream()
                     .map(property -> new InputState(property, schema.get("required").asList().contains(property)))
                     .collect(toList());
+            inputs.add(new InputState(USERNAME, false));
             inputs.add(new InputState(TERMS_ACCEPTED, false));
             return inputs.toArray(new InputState[]{});
         } catch (NodeProcessException e) {

@@ -11,7 +11,7 @@
  * Header, with the fields enclosed by brackets [] replaced by your own identifying
  * information: "Portions copyright [year] [name of copyright owner]".
  *
- * Copyright 2021-2025 Ping Identity Corporation.
+ * Copyright 2021-2026 Ping Identity Corporation.
  */
 package org.forgerock.openam.auth.node.api;
 
@@ -24,6 +24,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Stream;
 
@@ -110,7 +111,9 @@ public final class NodeState {
      *
      * @param key The key.
      * @return The value or {@code null} if the key is not defined.
+     * @deprecated use {@link NodeState#getValue(String)} instead which is safer.
      */
+    @Deprecated(since = "9.0.0")
     public JsonValue get(String key) {
         if (isDefined(key)) {
             if (transientState.isDefined(key)) {
@@ -123,6 +126,31 @@ public final class NodeState {
         } else {
             return null;
         }
+    }
+
+    /**
+     * Gets the value for the given {@literal key} from the state.
+     *
+     * <p>The order of state types checked is the following:
+     * <ol>
+     *     <li>transient</li>
+     *     <li>secure</li>
+     *     <li>shared</li>
+     * </ol>
+     *
+     * <p>
+     *     This method is guaranteed to not return null and will always return a {@link JsonValue} object. This allows
+     *     the caller to use the chained methods {@link JsonValue#defaultTo(Object)} for default values. To check if the
+     *     value was null use {@link JsonValue#isNull()}.
+     * </p>
+     * @param key The key.
+     * @return The value, guaranteed not to be null.
+     */
+    public JsonValue getValue(String key) {
+        Objects.requireNonNull(key, "State key cannot be null");
+        return transientState.get(key)
+                .defaultTo(secureState.get(key)
+                        .defaultTo(sharedState.get(key)));
     }
 
     /**

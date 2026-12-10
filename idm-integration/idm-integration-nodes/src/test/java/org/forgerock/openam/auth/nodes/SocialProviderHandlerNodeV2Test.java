@@ -73,8 +73,8 @@ public class SocialProviderHandlerNodeV2Test extends SocialProviderHandlerNodeTe
     protected void setNodeField() {
         node = new SocialProviderHandlerNodeV2((SocialProviderHandlerNodeV2.Config) config, authModuleHelper,
                 providerConfigStore, identityService, realm,
-                scriptEvaluatorFactory, idmIntegrationService, authScriptUtilities, transformationScriptContext,
-                nodeScriptContext);
+                scriptEvaluatorFactory, idmIntegrationService, reservedUsernameValidator, authScriptUtilities,
+                transformationScriptContext, nodeScriptContext);
     }
 
     @Test
@@ -192,7 +192,7 @@ public class SocialProviderHandlerNodeV2Test extends SocialProviderHandlerNodeTe
     private SocialProviderHandlerNodeV2 createSpyNode() {
         return spy(new SocialProviderHandlerNodeV2(
                 config, authModuleHelper, providerConfigStore,
-                identityService, realm, scriptEvaluatorFactory, idmIntegrationService, authScriptUtilities,
-                transformationScriptContext, nodeScriptContext));
+                identityService, realm, scriptEvaluatorFactory, idmIntegrationService, reservedUsernameValidator,
+                authScriptUtilities, transformationScriptContext, nodeScriptContext));
     }
 }

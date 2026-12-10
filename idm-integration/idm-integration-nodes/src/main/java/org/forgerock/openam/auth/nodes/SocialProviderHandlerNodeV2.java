@@ -33,12 +33,12 @@ import org.forgerock.oauth.DataStore;
 import org.forgerock.oauth.OAuthClient;
 import org.forgerock.openam.annotations.sm.Attribute;
 import org.forgerock.openam.auth.node.api.Action;
+import org.forgerock.openam.auth.node.api.AuthScriptUtilities;
 import org.forgerock.openam.auth.node.api.InputState;
 import org.forgerock.openam.auth.node.api.Node;
 import org.forgerock.openam.auth.node.api.NodeProcessException;
 import org.forgerock.openam.auth.node.api.NodeState;
 import org.forgerock.openam.auth.node.api.TreeContext;
-import org.forgerock.openam.auth.node.api.AuthScriptUtilities;
 import org.forgerock.openam.auth.nodes.oauth.SocialOAuth2Helper;
 import org.forgerock.openam.auth.nodes.webauthn.WebAuthnAuthenticationNode;
 import org.forgerock.openam.core.realms.Realm;
@@ -54,6 +54,7 @@ import org.slf4j.LoggerFactory;
 
 import com.google.common.collect.ImmutableList;
 import com.google.inject.assistedinject.Assisted;
+import org.forgerock.am.identity.application.ReservedUsernameValidator;
 
 /**
  * Redirects user to a social identity provider, handles post-auth, fetches and normalizes social userInfo and
@@ -80,6 +81,7 @@ public class SocialProviderHandlerNodeV2 extends SocialProviderHandlerNode {
      * @param realm                  the realm context
      * @param scriptEvaluatorFactory factory for ScriptEvaluators
      * @param idmIntegrationService  service that provides connectivity to IDM
+     * @param reservedUsernameValidator validator used to detect reserved usernames
      * @param authScriptUtils        utilities for scripted nodes
      * @param transformationContext  the profile transformation script context
      * @param nodeContext            the node script context
@@ -88,10 +90,11 @@ public class SocialProviderHandlerNodeV2 extends SocialProviderHandlerNode {
     public SocialProviderHandlerNodeV2(@Assisted Config config, SocialOAuth2Helper authModuleHelper,
             SocialIdentityProviders providerConfigStore, LegacyIdentityService identityService, @Assisted Realm realm,
             ScriptEvaluatorFactory scriptEvaluatorFactory, IdmIntegrationService idmIntegrationService,
-            AuthScriptUtilities authScriptUtils, SocialIdPProfileTransformationScriptContext transformationContext,
+            ReservedUsernameValidator reservedUsernameValidator, AuthScriptUtilities authScriptUtils,
+            SocialIdPProfileTransformationScriptContext transformationContext,
             SocialProviderHandlerNodeScriptContext nodeContext) {
         super(config, authModuleHelper, providerConfigStore, identityService, realm, scriptEvaluatorFactory,
-                idmIntegrationService, authScriptUtils, transformationContext, nodeContext);
+                idmIntegrationService, reservedUsernameValidator, authScriptUtils, transformationContext, nodeContext);
         this.config = config;
     }
 

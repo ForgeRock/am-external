@@ -11,7 +11,7 @@
  * Header, with the fields enclosed by brackets [] replaced by your own identifying
  * information: "Portions copyright [year] [name of copyright owner]".
  *
- * Copyright 2020-2025 Ping Identity Corporation.
+ * Copyright 2020-2026 Ping Identity Corporation.
  */
 
 package org.forgerock.openam.auth.nodes.oath;
@@ -24,6 +24,7 @@ import static org.forgerock.json.JsonValue.json;
 import static org.forgerock.json.JsonValue.object;
 import static org.forgerock.openam.auth.node.api.SharedStateConstants.REALM;
 import static org.forgerock.openam.auth.node.api.SharedStateConstants.USERNAME;
+import static org.forgerock.openam.auth.nodes.mfa.AbstractMultiFactorNode.FAILURE_OUTCOME_ID;
 import static org.forgerock.openam.auth.nodes.mfa.AbstractMultiFactorNode.SUCCESS_OUTCOME_ID;
 import static org.forgerock.openam.auth.nodes.mfa.MultiFactorConstants.DEFAULT_BG_COLOR;
 import static org.forgerock.openam.auth.nodes.mfa.MultiFactorConstants.DEFAULT_GENERATE_RECOVERY_CODES;
@@ -46,9 +47,12 @@ import static org.mockito.Mockito.anyString;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.io.IOException;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -202,12 +206,16 @@ public class OathRegistrationNodeTest {
 
     @Test
     void processSuccessfulRegistrationReturnSuccessOutcomeWithoutSaveDeviceProfile()
-            throws NodeProcessException {
+            throws NodeProcessException, IOException {
         // Given
         whenNodeConfigHasDefaultValues(true, true);
 
         given(deviceProfileHelper.getDeviceProfileFromSharedState(any(), any()))
                 .willReturn(getDeviceSettings());
+        given(deviceProfileHelper.generateAndAttachRecoveryCodes(any()))
+                .willReturn(Arrays.asList("z0WKEw0Wc8", "Ios4LnA2Qn"));
+        given(deviceProfileHelper.encodeDeviceSettings(any()))
+                .willReturn("ekd1j5Rr2A8DDeg3ekwZVD06bVJCpAHoR9ab=");
         doReturn(mock(AMIdentity.class)).when(node).getIdentity(any());
 
         // When
@@ -220,7 +228,48 @@ public class OathRegistrationNodeTest {
         assertThat(result.sharedState).isNotNull();
         assertThat(result.sharedState.get(OATH_DEVICE_PROFILE_KEY).asString()).isNotEmpty();
         assertThat(result.sharedState.get(OATH_ENABLE_RECOVERY_CODE_KEY).asBoolean()).isTrue();
-        assertThat(result.transientState).isNull();
+        assertThat(result.transientState.get(RECOVERY_CODE_KEY).asList())
+                .containsExactlyInAnyOrder("z0WKEw0Wc8", "Ios4LnA2Qn");
+        assertThat(result.transientState.get(RECOVERY_CODE_DEVICE_NAME).asString())
+                .isEqualTo("Oath Device");
+        verify(deviceProfileHelper, never()).saveDeviceSettings(any(), any(), any(), anyBoolean());
+    }
+
+    @Test
+    void processPostponedRegistrationWithoutDeviceProfileReturnsFailureOutcome()
+            throws NodeProcessException {
+        // Given
+        whenNodeConfigHasDefaultValues(true, true);
+
+        given(deviceProfileHelper.getDeviceProfileFromSharedState(any(), any()))
+                .willReturn(null);
+
+        // When
+        Action result = node.process(
+                getContext(ImmutableList.of(mock(ConfirmationCallback.class)), getOathRegistrationSharedState(true))
+        );
+
+        // Then
+        assertThat(result.outcome).isEqualTo(FAILURE_OUTCOME_ID);
+    }
+
+    @Test
+    void processPostponedRegistrationPropagatesRecoveryCodeGenerationFailure()
+            throws NodeProcessException {
+        // Given
+        whenNodeConfigHasDefaultValues(true, true);
+
+        given(deviceProfileHelper.getDeviceProfileFromSharedState(any(), any()))
+                .willReturn(getDeviceSettings());
+        given(deviceProfileHelper.generateAndAttachRecoveryCodes(any()))
+                .willThrow(new NodeProcessException("Unable to generate recovery codes"));
+        doReturn(mock(AMIdentity.class)).when(node).getIdentity(any());
+
+        // When / Then
+        assertThatThrownBy(() -> node.process(
+                getContext(ImmutableList.of(mock(ConfirmationCallback.class)), getOathRegistrationSharedState(true))))
+                .isInstanceOf(NodeProcessException.class)
+                .hasMessage("Unable to generate recovery codes");
     }
 
     @Test

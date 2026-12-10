@@ -36,7 +36,6 @@ var publicKey = {
     pubKeyCredParams: scriptContext._pubKeyCredParams,
     attestation: scriptContext.attestationPreference,
     timeout: Number(scriptContext.timeout),
-    excludeCredentials: scriptContext._excludeCredentials,
     authenticatorSelection: scriptContext._authenticatorSelection,
     extensions: scriptContext.extensions
 };
@@ -44,6 +43,14 @@ var publicKey = {
 var relyingPartyId = scriptContext._relyingPartyId;
 if (relyingPartyId) {
     publicKey.rp.id = relyingPartyId;
+}
+
+var excludeCredentials = scriptContext._excludeCredentials;
+if (excludeCredentials.length > 0) {
+    publicKey.excludeCredentials = excludeCredentials.map(cred => ({
+        ...cred,
+        id: new Int8Array(cred.id).buffer
+    }));
 }
 
 navigator.credentials.create({publicKey: publicKey})

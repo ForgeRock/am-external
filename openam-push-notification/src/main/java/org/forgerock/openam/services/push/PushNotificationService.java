@@ -11,7 +11,7 @@
  * Header, with the fields enclosed by brackets [] replaced by your own identifying
  * information: "Portions copyright [year] [name of copyright owner]".
  *
- * Copyright 2016-2025 Ping Identity Corporation.
+ * Copyright 2016-2026 Ping Identity Corporation.
  */
 package org.forgerock.openam.services.push;
 
@@ -300,7 +300,7 @@ public class PushNotificationService implements ReloadableSecret {
         String factoryClass = configHelper.getFactoryClass();
         validateFactoryExists(factoryClass);
         return pushFactoryMap.get(factoryClass)
-                .produceDelegateFor(configHelper.getConfig(), realm, createDispatcher(configHelper));
+                .produceDelegateFor(configHelper.getConfig(), realm, createDispatcher(realm, configHelper));
     }
 
     private void updatePreferences(String realm) throws PushNotificationException {
@@ -314,12 +314,13 @@ public class PushNotificationService implements ReloadableSecret {
         init(realm);
     }
 
-    private MessageDispatcher createDispatcher(PushNotificationServiceConfigHelper configHelper) {
+    private MessageDispatcher createDispatcher(String realm, PushNotificationServiceConfigHelper configHelper) {
         long maxSize = configHelper.getConfig().mdCacheSize();
         int concurrency = configHelper.getConfig().mdConcurrency();
         int duration = configHelper.getConfig().mdDuration();
 
-        return messageDispatcherFactory.create(maxSize, concurrency, duration);
+        return messageDispatcherFactory.create(maxSize, concurrency, duration, realm,
+                configHelper.getConfig().additionalAllowedPredicateClasses());
     }
 
     private void deleteService(String realm) throws PushNotificationException {

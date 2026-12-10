@@ -28,6 +28,7 @@ import javax.security.auth.callback.NameCallback;
 
 import jakarta.inject.Inject;
 
+import org.forgerock.am.identity.application.ReservedUsernameValidator;
 import org.forgerock.openam.annotations.sm.Attribute;
 import org.forgerock.openam.auth.node.api.Action;
 import org.forgerock.openam.auth.node.api.InputState;
@@ -98,11 +99,13 @@ public class ValidatedUsernameNodeV2 extends ValidatedUsernameNode {
      * @param config the config for the node
      * @param realm the realm for the tree
      * @param idmIntegrationService the IdmIntegrationService object
+     * @param reservedUsernameValidator the validator used to detect reserved usernames
      */
     @Inject
     public ValidatedUsernameNodeV2(@Assisted ValidatedUsernameNodeV2.Config config, @Assisted Realm realm,
-                                   IdmIntegrationService idmIntegrationService) {
-        super(config, realm, idmIntegrationService);
+                                   IdmIntegrationService idmIntegrationService,
+                                   ReservedUsernameValidator reservedUsernameValidator) {
+        super(config, realm, idmIntegrationService, reservedUsernameValidator);
         this.config = config;
     }
 
@@ -141,7 +144,12 @@ public class ValidatedUsernameNodeV2 extends ValidatedUsernameNode {
         }
 
         if (!username.isEmpty()) {
-            idmIntegrationService.storeAttributeInSharedState(nodeState, config.usernameAttribute(), username);
+            if (reservedUsernameValidator.isReservedUsername(username)) {
+                // Leave the objectAttributes value unset because IDM does not manage reserved users
+                logger.warn("Not storing collected username attribute because it refers to a reserved user");
+            } else {
+                idmIntegrationService.storeAttributeInSharedState(nodeState, config.usernameAttribute(), username);
+            }
             // Also store the username in "the usual place" for interoperability with older nodes
             nodeState.putShared(USERNAME, username);
         }

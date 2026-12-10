@@ -28,7 +28,7 @@ public class SocialProviderHandlerNodeTest extends SocialProviderHandlerNodeTest
 
     protected void setNodeField() {
         node = new SocialProviderHandlerNode(config, authModuleHelper, providerConfigStore, identityService, realm,
-                scriptEvaluatorFactory, idmIntegrationService, authScriptUtilities, transformationScriptContext,
-                nodeScriptContext);
+                scriptEvaluatorFactory, idmIntegrationService, reservedUsernameValidator, authScriptUtilities,
+                transformationScriptContext, nodeScriptContext);
     }
 }

@@ -58,6 +58,7 @@ import javax.security.auth.callback.Callback;
 import jakarta.inject.Inject;
 
 import org.forgerock.am.identity.application.LegacyIdentityService;
+import org.forgerock.am.identity.application.ReservedUsernameValidator;
 import org.forgerock.am.identity.persistence.IdentityStore;
 import org.forgerock.json.JsonValue;
 import org.forgerock.oauth.DataStore;
@@ -146,6 +147,7 @@ public class SocialProviderHandlerNode implements Node {
     private final ScriptEvaluator<SocialIdPProfileTransformationBindings> transformScriptEvaluator;
     private final Config config;
     private final IdmIntegrationService idmIntegrationService;
+    private final ReservedUsernameValidator reservedUsernameValidator;
     private final AuthScriptUtilities authScriptUtils;
 
     /**
@@ -158,6 +160,7 @@ public class SocialProviderHandlerNode implements Node {
      * @param realm                  the realm context
      * @param scriptEvaluatorFactory factory for ScriptEvaluators
      * @param idmIntegrationService  service that provides connectivity to IDM
+     * @param reservedUsernameValidator validator used to detect reserved usernames
      * @param authScriptUtils        utilities for scripted nodes
      * @param transformationContext  the profile transformation script context
      * @param nodeContext            the node script context
@@ -170,6 +173,7 @@ public class SocialProviderHandlerNode implements Node {
             @Assisted Realm realm,
             ScriptEvaluatorFactory scriptEvaluatorFactory,
             IdmIntegrationService idmIntegrationService,
+            ReservedUsernameValidator reservedUsernameValidator,
             AuthScriptUtilities authScriptUtils,
             SocialIdPProfileTransformationScriptContext transformationContext,
             SocialProviderHandlerNodeScriptContext nodeContext
@@ -183,6 +187,7 @@ public class SocialProviderHandlerNode implements Node {
         this.transformScriptEvaluator =
                 scriptEvaluatorFactory.create(SOCIAL_IDP_PROFILE_TRANSFORMATION, transformationContext);
         this.idmIntegrationService = idmIntegrationService;
+        this.reservedUsernameValidator = reservedUsernameValidator;
         this.authScriptUtils = authScriptUtils;
     }
 
@@ -403,6 +408,14 @@ public class SocialProviderHandlerNode implements Node {
             resolvedId = user.isPresent()
                     ? user.get().get(config.usernameAttribute()).asString()
                     : objectData.get(config.usernameAttribute()).asString();
+        }
+
+        if (resolvedId != null && reservedUsernameValidator.isReservedUsername(resolvedId)) {
+            logger.warn("Social login resolved to a username that refers to a reserved user; refusing to continue");
+            throw new NodeProcessException("Social login resolved to a reserved username");
+        }
+
+        if (!contextId.isPresent()) {
             idmIntegrationService.storeAttributeInState(context.sharedState, config.usernameAttribute(),
                     resolvedId);
         }

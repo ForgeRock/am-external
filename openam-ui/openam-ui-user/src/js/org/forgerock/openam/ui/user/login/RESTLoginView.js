@@ -30,6 +30,7 @@ import {
 import { parseParameters, urlParamsFromObject } from "org/forgerock/openam/ui/common/util/uri/query";
 import AbstractView from "org/forgerock/commons/ui/common/main/AbstractView";
 import AuthNService from "org/forgerock/openam/ui/user/services/AuthNService";
+import buildRedirectForm from "org/forgerock/openam/ui/user/login/buildRedirectForm";
 import Configuration from "org/forgerock/commons/ui/common/main/Configuration";
 import Constants from "org/forgerock/openam/ui/common/util/Constants";
 import CookieHelper from "org/forgerock/commons/ui/common/util/CookieHelper";
@@ -500,14 +501,10 @@ const LoginView = AbstractView.extend({
                     return [o.name, o.value];
                 }));
 
-                const redirectForm = $(`<form action='${redirectCallback.redirectUrl}' method='POST'></form>`);
-
                 if (redirectCallback.redirectMethod === "POST") {
-                    _.each(redirectCallback.redirectData, (v, k) => {
-                        redirectForm.append(
-                            `<input type='hidden' name='${k}' value='${v}' aria-hidden='true' />`);
-                    });
-                    redirectForm.appendTo("body").submit();
+                    // buildRedirectForm preserves callback values as literal form fields (OPENAM-28983).
+                    buildRedirectForm(redirectCallback.redirectUrl, redirectCallback.redirectData)
+                        .appendTo("body").submit();
                 } else {
                     window.location.replace(redirectCallback.redirectUrl);
                 }

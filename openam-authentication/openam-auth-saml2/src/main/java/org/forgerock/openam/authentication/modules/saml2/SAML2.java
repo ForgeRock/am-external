@@ -200,16 +200,13 @@ public class SAML2 extends AMLoginModule {
                     DEBUG.debug("SAML2 :: process() : Handling error from redirect.");
                     return handleRedirectError(request, response);
                 }
-                final String samlObjectKey = getSamlObjectKey(request);
                 final String responseKey = getResponseKey(request);
-                if (StringUtils.isEmpty(samlObjectKey) && StringUtils.isEmpty(responseKey)) {
-                    DEBUG.debug("SAML2 :: process() : Both samlObjectKey and responseKey are empty, restarting SSO"
-                            + " flow.");
-                    // Flow has been restarted before authn has successfully completed at IdP.
+                if (StringUtils.isEmpty(responseKey)) {
+                    DEBUG.debug("SAML2 :: process() : Response key is empty, restarting SSO flow.");
                     return initiateSAMLLoginAtIDP(response, request);
                 }
-                DEBUG.debug("SAML2 :: process() : At least one key (samlObjectKey or responseKey), handling redirect.");
-                return handleReturnFromRedirect(state, request, spName, response, samlObjectKey, responseKey);
+                DEBUG.debug("SAML2 :: process() : Response key is populated, handling redirect.");
+                return handleReturnFromRedirect(state, request, spName, response, responseKey);
             case LOGIN_STEP:
                 return stepLogin(realCallbacks, state);
             default:
@@ -254,7 +251,7 @@ public class SAML2 extends AMLoginModule {
      * locally linked, we need to look up the already-linked username.
      */
     private int handleReturnFromRedirect(final int state, final HttpServletRequest request, final String spName,
-            final HttpServletResponse response, final String samlObjectKey, final String responseKey)
+            final HttpServletResponse response, final String responseKey)
             throws AuthLoginException {
 
         //first make sure to delete the cookie
@@ -262,15 +259,8 @@ public class SAML2 extends AMLoginModule {
 
         final String username;
         SAMLData samlData = null;
-        String keyUsed = samlObjectKey;
         try {
-            if (!StringUtils.isEmpty(samlObjectKey)) {
-                samlData = SAMLDataAccessor.getSAMLData(samlObjectKey);
-            }
-            if (samlData == null && !StringUtils.isEmpty(responseKey)) {
-                samlData = SAMLDataAccessor.getSAMLData(responseKey);
-                keyUsed = responseKey;
-            }
+            samlData = SAMLDataAccessor.getSAMLData(responseKey);
         } catch (SAML2TokenRepositoryException e) {
             return processError(bundle.getString("samlFailoverError"),
                     "SAML2.handleReturnFromRedirect : Error reading from failover map.", e);
@@ -281,7 +271,7 @@ public class SAML2 extends AMLoginModule {
                     + "Unable to perform local linking - response data not found");
         }
 
-        storageKey = keyUsed;
+        storageKey = responseKey;
         assertionSubject = samlData.getRawSubject();
         authnAssertion = samlData.getRawAssertion();
         sessionIndex = samlData.getSessionIndex();
@@ -316,10 +306,6 @@ public class SAML2 extends AMLoginModule {
         authenticationContext.login(AuthContext.IndexType.SERVICE, localChain, null, null, null, null);
 
         return injectCallbacks(null, state);
-    }
-
-    private String getSamlObjectKey(final HttpServletRequest request) {
-        return getRequestValue(request, Saml2ClientConstants.SAML_OBJECT_KEY_PARAM);
     }
 
     private String getResponseKey(final HttpServletRequest request) {

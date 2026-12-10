@@ -11,7 +11,7 @@
  * Header, with the fields enclosed by brackets [] replaced by your own identifying
  * information: "Portions copyright [year] [name of copyright owner]".
  *
- * Copyright 2019-2025 Ping Identity Corporation.
+ * Copyright 2019-2026 Ping Identity Corporation.
  */
 package org.forgerock.openam.auth.nodes;
 
@@ -75,6 +75,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.MapperFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
+import org.forgerock.am.identity.application.ReservedUsernameValidator;
 
 @ExtendWith(MockitoExtension.class)
 public class PatchObjectNodeTest {
@@ -97,6 +98,9 @@ public class PatchObjectNodeTest {
 
     @Mock
     private Realm realm;
+
+    @Mock
+    private ReservedUsernameValidator reservedUsernameValidator;
 
     @Captor
     private ArgumentCaptor<JsonValue> termsCaptor;
@@ -255,6 +259,63 @@ public class PatchObjectNodeTest {
         if (ignoredFields.size() == 0) {
             assertThat(patchCaptor.getValue().size()).isEqualTo(sharedState.get(OBJECT_ATTRIBUTES).size());
         }
+    }
+
+    @Test
+    void shouldFailIfIdentityAttributeIsReservedUsername() throws Exception {
+        JsonValue sharedState = json(object(
+                field(OBJECT_ATTRIBUTES, object(
+                        field(DEFAULT_IDM_IDENTITY_ATTRIBUTE, "amadmin"),
+                        field("mail", "new@gmail.com")
+                ))
+        ));
+
+        when(idmIntegrationService.getAttributeFromContext(any(), any())).thenCallRealMethod();
+        when(reservedUsernameValidator.isReservedUsername("amadmin")).thenReturn(true);
+        when(idmIntegrationService.getObject(any(), any(), any(), any(String.class), any())).thenReturn(userObject());
+
+        Action outcome = node.process(getContext(Collections.emptyList(), sharedState));
+
+        assertThat(outcome.outcome).isEqualTo(PatchObjectNode.PatchObjectOutcome.FAILURE.name());
+        verify(idmIntegrationService, times(0)).patchObject(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void shouldPatchOrdinaryValueForIdentityAttribute() throws Exception {
+        JsonValue sharedState = json(object(
+                field(OBJECT_ATTRIBUTES, object(
+                        field(DEFAULT_IDM_IDENTITY_ATTRIBUTE, "myuser"),
+                        field("mail", "new@gmail.com")
+                ))
+        ));
+
+        when(idmIntegrationService.getAttributeFromContext(any(), any())).thenCallRealMethod();
+        when(idmIntegrationService.getObject(any(), any(), any(), any(String.class), any())).thenReturn(userObject());
+        doNothing().when(idmIntegrationService).patchObject(any(), any(), any(), any(), patchCaptor.capture(), any());
+
+        String outcome = node.process(getContext(Collections.emptyList(), sharedState)).outcome;
+
+        assertThat(outcome).isEqualTo(PatchObjectNode.PatchObjectOutcome.PATCHED.name());
+        assertThat(patchCaptor.getValue().get(DEFAULT_IDM_IDENTITY_ATTRIBUTE)).isEqualTo("myuser");
+    }
+
+    @Test
+    void shouldPatchReservedLookingValueInOtherAttribute() throws Exception {
+        JsonValue sharedState = json(object(
+                field(OBJECT_ATTRIBUTES, object(
+                        field(DEFAULT_IDM_IDENTITY_ATTRIBUTE, "test"),
+                        field("mail", "amadmin")
+                ))
+        ));
+
+        when(idmIntegrationService.getAttributeFromContext(any(), any())).thenCallRealMethod();
+        when(idmIntegrationService.getObject(any(), any(), any(), any(String.class), any())).thenReturn(userObject());
+        doNothing().when(idmIntegrationService).patchObject(any(), any(), any(), any(), patchCaptor.capture(), any());
+
+        String outcome = node.process(getContext(Collections.emptyList(), sharedState)).outcome;
+
+        assertThat(outcome).isEqualTo(PatchObjectNode.PatchObjectOutcome.PATCHED.name());
+        assertThat(patchCaptor.getValue().get("mail")).isEqualTo("amadmin");
     }
 
     @Test

@@ -11,7 +11,7 @@
  * Header, with the fields enclosed by brackets [] replaced by your own identifying
  * information: "Portions copyright [year] [name of copyright owner]".
  *
- * Copyright 2022-2025 Ping Identity Corporation.
+ * Copyright 2022-2026 Ping Identity Corporation.
  */
 
 package org.forgerock.openam.auth.nodes.oath;
@@ -40,6 +40,7 @@ import javax.security.auth.callback.Callback;
 import javax.security.auth.callback.ConfirmationCallback;
 import javax.security.auth.callback.TextOutputCallback;
 import java.io.IOException;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -241,6 +242,22 @@ public class OathRegistrationHelper {
                                    List<String> recoveryCodes) throws NodeProcessException {
         deviceProfileHelper.saveDeviceSettings(deviceSettings, userIdentity, recoveryCodes);
         setUserToNotSkippable(userIdentity);
+    }
+
+    /**
+     * Generate recovery codes for the provided device if configured and return them.
+     *
+     * @param deviceSettings        the device settings to mutate.
+     * @param generateRecoveryCodes indicates if recovery codes should be generated.
+     * @return newly generated recovery codes, or empty if generation is disabled/already populated.
+     * @throws NodeProcessException if unable to generate recovery codes.
+     */
+    public List<String> generateOrGetRecoveryCodes(OathDeviceSettings deviceSettings,
+                                         boolean generateRecoveryCodes) throws NodeProcessException {
+        if (!generateRecoveryCodes) {
+            return Collections.emptyList();
+        }
+        return deviceProfileHelper.generateAndAttachRecoveryCodes(deviceSettings);
     }
 
     /**

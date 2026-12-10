@@ -24,7 +24,7 @@
  *
  * $Id: NameIdentifier.java,v 1.2 2008/06/25 05:47:32 qcheng Exp $
  *
- * Portions Copyrighted 2019-2025 Ping Identity Corporation.
+ * Portions Copyrighted 2019-2026 Ping Identity Corporation.
  */
 
   
@@ -313,13 +313,16 @@ public class NameIdentifier {
             append(NS);
         if ((_nameQualifier != null) && (!(_nameQualifier.length() == 0))) {
             xml.append(" ").append("NameQualifier").append("=\"").
-                append(_nameQualifier).append("\"");
+                append(XMLUtils.escapeSpecialCharacters(_nameQualifier)).
+                append("\"");
         }
         if ((_format != null) && (!(_format.length() == 0))) {
-            xml.append(" ").append("Format").append("=\"").append(_format).
-            append("\"");
+            xml.append(" ").append("Format").append("=\"").
+                append(XMLUtils.escapeSpecialCharacters(_format)).
+                append("\"");
         }
-        xml.append(sc.RIGHT_ANGLE).append(_name);
+        xml.append(sc.RIGHT_ANGLE).append(
+            XMLUtils.escapeSpecialCharacters(_name));
         xml.append(SAMLUtilsCommon.makeEndElementTagXML(
             "NameIdentifier",includeNS));
         return xml.toString();

@@ -24,7 +24,6 @@ import static java.util.stream.Collectors.toMap;
 import static org.forgerock.am.saml2.impl.Saml2ClientConstants.AM_LOCATION_COOKIE;
 import static org.forgerock.am.saml2.impl.Saml2ClientConstants.RESPONSE_KEY;
 import static org.forgerock.am.saml2.impl.Saml2ClientConstants.SAML2_CLIENT_BUNDLE_NAME;
-import static org.forgerock.am.saml2.impl.Saml2ClientConstants.SAML_OBJECT_KEY_PARAM;
 import static org.forgerock.am.saml2.impl.Saml2ClientConstants.SAML_VERIFY_ERROR_CODE;
 import static org.forgerock.json.JsonValue.array;
 import static org.forgerock.json.JsonValue.field;
@@ -309,8 +308,7 @@ public class Saml2Node extends AbstractDecisionNode {
             spEntityId = metaManager.getEntityByMetaAlias(metaAlias);
             if (parseBoolean(request.getParameter(Saml2ClientConstants.ERROR_PARAM_KEY))) {
                 throw newResponseHandlingException(request);
-            } else if (context.request.parameters.containsKey(SAML_OBJECT_KEY_PARAM)
-                    || context.request.parameters.containsKey(RESPONSE_KEY)) {
+            } else if (context.request.parameters.containsKey(RESPONSE_KEY)) {
                 return handleReturnFromRedirect(context, request, response).build();
             }
 
@@ -368,20 +366,11 @@ public class Saml2Node extends AbstractDecisionNode {
     private ActionBuilder handleReturnFromRedirect(TreeContext context, HttpServletRequest request,
             HttpServletResponse response) throws NodeProcessException, SAML2Exception {
         cookieUtilsWrapper.addCookieToResponseForRequestDomains(request, response, AM_LOCATION_COOKIE, "", 0);
-        String samlObjectKey = getFirstItem(context.request.parameters.get(SAML_OBJECT_KEY_PARAM));
-        String responseKey = getFirstItem(context.request.parameters.get(RESPONSE_KEY));
+        storageKey = getFirstItem(context.request.parameters.get(RESPONSE_KEY));
 
-        SAMLData data = null;
+        SAMLData data;
         try {
-            String keyUsed = samlObjectKey;
-            if (isNotBlank(samlObjectKey)) {
-                data = responseUtils.readSAMLData(samlObjectKey);
-            }
-            if (data == null && isNotBlank(responseKey)) {
-                data = responseUtils.readSAMLData(responseKey);
-                keyUsed = responseKey;
-            }
-            storageKey = keyUsed;
+            data = responseUtils.readSAMLData(storageKey);
         } catch (SAML2TokenRepositoryException ex) {
             logger.error("Unable to retrieve SAML2 state from SFO", ex);
             throw new NodeProcessException(bundle.getString(Saml2ClientConstants.SAML_FAILOVER_ERROR_CODE));

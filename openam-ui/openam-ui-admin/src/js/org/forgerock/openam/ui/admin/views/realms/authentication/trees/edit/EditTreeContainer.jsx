@@ -122,7 +122,8 @@ import withRouter from "org/forgerock/commons/ui/common/components/hoc/withRoute
 import withRouterPropType from "org/forgerock/commons/ui/common/components/hoc/withRouterPropType";
 import {
     getVersionDataForNodeType,
-    NODE_VERSIONING_PROPERTIES
+    NODE_VERSIONING_PROPERTIES,
+    NODE_VERSIONING_PROPERTIES_CONFIG_PROVIDER
 } from "org/forgerock/openam/ui/admin/utils/nodeVersioningUtils";
 import {
     SUCCESS_NODE,
@@ -327,7 +328,9 @@ class EditTreeContainer extends Component {
 
         const createOrUpdateFromNodes = (nodes) => map(nodes, async (properties) => {
             // Omit properties related to node versioning before save
-            const nodeDetails = omit(properties, NODE_VERSIONING_PROPERTIES);
+            const omitProps = properties?._type?._id === "ConfigProviderNode"
+                ? NODE_VERSIONING_PROPERTIES_CONFIG_PROVIDER : NODE_VERSIONING_PROPERTIES;
+            const nodeDetails = omit(properties, omitProps);
 
             // Do the same for any nodes that are inside a page node
             if (nodeDetails.nodes) {
@@ -583,8 +586,15 @@ class EditTreeContainer extends Component {
                         });
                     }
 
-                    // Add version information to the current node
-                    node.nodeType = node._type._id;
+                    // Only default nodeType from the container's _type when the backend hasn't
+                    // returned one; ConfigProviderNode uses nodeType as a sub-attribute naming
+                    // the *inner* node type, so blindly overwriting it here would clobber the
+                    // user's saved value and trip enum validation on reload.
+                    if (node.nodeType === undefined) {
+                        node.nodeType = node._type._id;
+                    }
+
+                    // Add version information to the current node.
                     node.version = nodeVersion;
                     const { versions, isUpgradable } = getVersionDataForNodeType(this.state.nodeTypes, node);
                     node.versions = versions;

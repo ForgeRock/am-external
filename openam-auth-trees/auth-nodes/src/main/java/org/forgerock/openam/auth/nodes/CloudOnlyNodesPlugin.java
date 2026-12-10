@@ -11,7 +11,7 @@
  * Header, with the fields enclosed by brackets [] replaced by your own identifying
  * information: "Portions copyright [year] [name of copyright owner]".
  *
- * Copyright 2022-2025 Ping Identity Corporation.
+ * Copyright 2022-2026 Ping Identity Corporation.
  */
 package org.forgerock.openam.auth.nodes;
 
@@ -23,6 +23,7 @@ import org.forgerock.openam.auth.node.api.Node;
 import org.forgerock.openam.plugins.PluginException;
 import org.forgerock.openam.plugins.StartupType;
 
+import com.google.common.collect.ImmutableMap;
 import com.iplanet.am.util.SystemProperties;
 import com.sun.identity.shared.Constants;
 
@@ -38,7 +39,7 @@ public class CloudOnlyNodesPlugin extends AbstractNodeAmPlugin {
     @Override
     public String getPluginVersion() {
         if (isEnabled()) {
-            return "1.0.1";
+            return "2.0.0";
         } else {
             return "CLOUD_ONLY";
         }
@@ -63,6 +64,9 @@ public class CloudOnlyNodesPlugin extends AbstractNodeAmPlugin {
 
     @Override
     protected Map<String, Iterable<? extends Class<? extends Node>>> getNodesByVersion() {
-        return Map.of("1.0.0", List.of(IdentityStoreDecisionNode.class));
+        return new ImmutableMap.Builder<String, Iterable<? extends Class<? extends Node>>>()
+                .put("1.0.0", List.of(IdentityStoreDecisionNode.class))
+                .put("2.0.0", List.of(IdentityStoreDecisionNodeV2.class))
+                .build();
     }
 }

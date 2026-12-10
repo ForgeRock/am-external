@@ -402,7 +402,7 @@ public class CircleOfTrustManager {
      * @throws COTException if there is an error updating the entity
      *         configuration.
      */
-    void updateEntityConfig(String realm, String cotName, String protocolType, 
+    public void updateEntityConfig(String realm, String cotName, String protocolType, 
         String entityID) throws COTException,JAXBException {
         if (protocolType.equalsIgnoreCase(COTConstants.SAML2)) {
             try {
@@ -434,7 +434,7 @@ public class CircleOfTrustManager {
      * @throws COTException if there is  error updating entity configuration.
      * @throws JAXBException if there is error retrieving entity configuration.
      */
-    void removeFromEntityConfig(
+    public void removeFromEntityConfig(
         String realm,
         String cotName,
         String protocolType,
@@ -577,10 +577,10 @@ public class CircleOfTrustManager {
                     LogUtil.NULL_ENTITYID_ADD_COT_DESCRIPTOR,data);
             throw new COTException("invalidEntityID", null);
         }
+
         try {
-
             CircleOfTrustDescriptor cotDesc = getCircleOfTrust(realm, cotName);
-
+            
             // add the cot to the entity config descriptor
             if (addToEntityConfig) {
                 updateEntityConfig(realm, cotName, protocolType, entityId);
@@ -682,7 +682,20 @@ public class CircleOfTrustManager {
             throw new COTException(e);
         }
     }
-    
+
+    /**
+     * Invalidates the cached circle of trust descriptor for the given realm and name, so the next read reloads it from
+     * the datastore. Callers that modify a circle of trust through the SMS layer directly (rather than through
+     * {@link #modifyCircleOfTrust}, which does not maintain the cache) must call this, as the cache would otherwise
+     * hold the pre-write state until the asynchronous service notification arrives.
+     *
+     * @param realm the realm the circle of trust belongs to.
+     * @param cotName the name of the circle of trust.
+     */
+    public void invalidateCacheEntry(String realm, String cotName) {
+        COTCache.invalidate(realm, cotName);
+    }
+
     /**
      * Lists trusted providers in a circle of trust under the realm.
      *

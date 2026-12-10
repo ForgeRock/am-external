@@ -529,6 +529,7 @@ public class LdapDecisionNode implements Node {
                 logger.warn("Server error");
                 throw new NodeProcessException(bundle.getString("ServerError"));
             } else {
+                username = resolveUsername(username, newState);
                 String userLockedStatus = getFirstItem(
                         ldapUtil.getUserAttributeValues().get(USER_STATUS_ATTRIBUTE));
                 if (StringUtils.isNotEmpty(userLockedStatus) && !userLockedStatus.equalsIgnoreCase(STATUS_ACTIVE)) {
@@ -1076,6 +1077,17 @@ public class LdapDecisionNode implements Node {
         }
 
         return LdapUtils.getName(Dn.valueOf(identity));
+    }
+
+    /**
+     * Resolves the username.
+     *
+     * @param username the current username.
+     * @param newState the current shared state.
+     * @return the resolved username.
+     */
+    protected String resolveUsername(String username, JsonValue newState) {
+        return username;
     }
 
     /**

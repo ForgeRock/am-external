@@ -2767,10 +2767,10 @@ csstype@^3.0.2:
   resolved "https://maven.forgerock.org/artifactory/api/npm/npm-virtual/csstype/-/csstype-3.0.10.tgz#2ad3a7bed70f35b965707c092e5f30b327c290e5"
   integrity sha512-2u44ZG2OcNUO9HDp/Jl8C07x6pU/eTR3ncV91SiK3dhG9TWvRVsCoJw14Ckx5DgWkzGA3waZWO3d7pgqpUI/XA==
 
-csv-parse@^4.6.5:
-  version "4.11.1"
-  resolved "https://maven.forgerock.org/artifactory/api/npm/npm-virtual/csv-parse/-/csv-parse-4.11.1.tgz#3935a7862d7e431020a25538905dec0153fa75bd"
-  integrity sha1-OTWnhi1+QxAgolU4kF3sAVP6db0=
+csv-parse@7.0.2, csv-parse@^4.6.5:
+  version "7.0.2"
+  resolved "https://maven.forgerock.org/artifactory/api/npm/npm-virtual/csv-parse/-/csv-parse-7.0.2.tgz#76ff913d5b07d56170e071ebc788f51a21e4b17f"
+  integrity "sha1-dv+RPVsH1WFw4HHrx4j1GiHksX8= sha512-uKZghv9UmPkMVLYy//KZ9HFAIJsl7wkhoEdIL0+rhuSY9pZQlhaeGEDPIe+/w7eh81MOql8Q/9+inAGWG6ZHYA=="
 
 cyclist@^1.0.1:
   version "1.0.1"
@@ -4991,10 +4991,10 @@ js-tokens@^3.0.2:
   resolved "https://maven.forgerock.org:443/artifactory/api/npm/npm-virtual/js-tokens/-/js-tokens-3.0.2.tgz#9866df395102130e38f7f996bceb65443209c25b"
   integrity sha1-mGbfOVECEw449/mWvOtlRDIJwls=
 
-js-yaml@3.13.1, js-yaml@4.2.0, js-yaml@^3.13.1:
-  version "4.2.0"
-  resolved "https://maven.forgerock.org/artifactory/api/npm/npm-virtual/js-yaml/-/js-yaml-4.2.0.tgz#2bd9e85682dd91bd469afb809d816043b3d49524"
-  integrity sha512-ePWsvanv0DWuDRsW8dnt+R4jQ31SCRCQ7hhNcPXZPsoBZiemuZNYGf7adZdqX2D86j6rvKp3RpCxVTSb8WQlOw==
+js-yaml@3.13.1, js-yaml@4.3.2, js-yaml@^3.13.1:
+  version "4.3.2"
+  resolved "https://maven.forgerock.org/artifactory/api/npm/npm-virtual/js-yaml/-/js-yaml-4.3.2.tgz#8e44fb14a2643c59726bb15787b5f1512cb3d3fb"
+  integrity sha512-SFNOvSJ+Dgf/9An904Yx+CgSlIPCkIpao4qo51lpee25TIRejdH3rhR4EZMGoNx3/TP3O+wzWuiTFl4sqbltzA==
   dependencies:
     argparse "^2.0.1"
 
@@ -5726,10 +5726,10 @@ moment-timezone@0.5.37, moment-timezone@^0.4.0:
   dependencies:
     moment ">= 2.9.0"
 
-moment@2.29.4, "moment@>= 2.9.0", moment@^2.10:
-  version "2.29.4"
-  resolved "https://maven.forgerock.org/artifactory/api/npm/npm-virtual/moment/-/moment-2.29.4.tgz#3dbe052889fe7c1b2ed966fcb3a77328964ef108"
-  integrity sha512-5LC9SOxjSc2HF6vO2CyuTDNivEdoz2IvyJJGj6X8DJ0eFyfszE0QiEd+iXmBvUP3WHxSjFH/vIsA0EN00cgr8w==
+moment@2.31.0, "moment@>= 2.9.0", moment@^2.10:
+  version "2.31.0"
+  resolved "https://maven.forgerock.org/artifactory/api/npm/npm-virtual/moment/-/moment-2.31.0.tgz#6e19184e8005a9dfc61c9351263d4d6ea2ace7aa"
+  integrity sha512-0acOTfMiWOheYS4eoWb80yYMb/JLvVv9SHbs2PehaDzfUG0Bw855SKyk0IKTnPGa5+U2bmi3W68l1+sGLX/pvw==
 
 move-concurrently@^1.0.1:
   version "1.0.1"
@@ -5786,10 +5786,10 @@ nan@^2.12.1:
   resolved "https://maven.forgerock.org:443/artifactory/api/npm/npm-virtual/nan/-/nan-2.14.0.tgz#7818f722027b2459a86f0295d434d1fc2336c52c"
   integrity sha1-eBj3IgJ7JFmobwKV1DTR/CM2xSw=
 
-nanoid@3.3.11, nanoid@^3.3.8:
-  version "3.3.11"
-  resolved "https://maven.forgerock.org/artifactory/api/npm/npm-virtual/nanoid/-/nanoid-3.3.11.tgz#4f4f112cefbe303202f2199838128936266d185b"
-  integrity sha512-N8SpfPUnUp1bK+PMYW8qSWdl9U+wwNWI4QKxOYDy9JAro3WMX7p2OeVRF9v+347pnakNevPmiHhNmZ2HbFA76w==
+nanoid@3.3.19, nanoid@^3.3.8:
+  version "3.3.19"
+  resolved "https://maven.forgerock.org/artifactory/api/npm/npm-virtual/nanoid/-/nanoid-3.3.19.tgz#336d4aa4bcd4fb24d2cddede7ffeae40bec03f0a"
+  integrity sha512-Y2tUNy4ouw6tq5oDSKeQYGOyhkUBhNOcGV/02KC+6kd9eDGqdZd++mjMiIDilrBYvjEnCYvVtsuHCuP+okSfug==
 
 nanomatch@^1.2.9:
   version "1.2.13"

@@ -11,7 +11,7 @@
  * Header, with the fields enclosed by brackets [] replaced by your own identifying
  * information: "Portions copyright [year] [name of copyright owner]".
  *
- * Copyright 2021-2025 Ping Identity Corporation.
+ * Copyright 2021-2026 Ping Identity Corporation.
  */
 package org.forgerock.openam.auth.nodes;
 
@@ -179,7 +179,10 @@ public class IdentityStoreDecisionNode extends LdapDecisionNode {
         return config.useUniversalIdForUsername();
     }
 
-    private static final class LdapConfig implements LdapDecisionNode.Config {
+    /**
+     * The LdapDecisionNode Config.
+     */
+    static class LdapConfig implements LdapDecisionNode.Config {
 
         private static final Set<String> ALLOWED_ID_REPO_TYPES = Set.of(
                 "LDAPv3", "LDAPv3ForAMDS", "LDAPv3ForOpenDS", "LDAPv3ForForgeRockIAM", "LDAPv3ForPingDirectory"
@@ -192,7 +195,7 @@ public class IdentityStoreDecisionNode extends LdapDecisionNode {
         private ConfigurationAttributes attributes;
 
 
-        private LdapConfig(ServiceConfigManager configManager, int minimumPasswordLength,
+        protected LdapConfig(ServiceConfigManager configManager, int minimumPasswordLength,
                            boolean mixedCaseForPasswordChangeMessages,
                            IdRepoUtilityService idRepoUtilityService) {
             this.configManager = configManager;

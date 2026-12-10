@@ -29,6 +29,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.willCallRealMethod;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
@@ -40,6 +42,7 @@ import java.util.stream.Stream;
 import javax.security.auth.callback.Callback;
 import javax.security.auth.callback.NameCallback;
 
+import org.forgerock.am.identity.application.ReservedUsernameValidator;
 import org.forgerock.json.JsonValue;
 import org.forgerock.openam.auth.node.api.Action;
 import org.forgerock.openam.auth.node.api.ExternalRequestContext;
@@ -80,6 +83,9 @@ public class ValidatedUsernameNodeV2Test {
 
     @Mock
     private IdmIntegrationService idmIntegrationService;
+
+    @Mock
+    private ReservedUsernameValidator reservedUsernameValidator;
 
     @Mock
     private PreferredLocales preferredLocales;
@@ -270,6 +276,51 @@ public class ValidatedUsernameNodeV2Test {
     }
 
     @Test
+    void shouldNotStoreReservedUsernameAttributeWhenValidationDisabled() throws Exception {
+        // Given
+        ValidatedUsernameNodeV2 node = createNode(false, false);
+        NameCallback nameCallback = new NameCallback("Username");
+        nameCallback.setName("amadmin");
+        JsonValue sharedState = json(object());
+        TreeContext context = createTreeContext(singletonList(nameCallback), sharedState);
+        ResourceBundle resourceBundle = mock(ResourceBundle.class);
+        given(resourceBundle.getString("callback.username")).willReturn("Enter your username");
+        given(preferredLocales.getBundleInPreferredLocale(any(), any())).willReturn(resourceBundle);
+        given(reservedUsernameValidator.isReservedUsername("amadmin")).willReturn(true);
+
+        // When
+        Action result = node.process(context);
+
+        // Then
+        assertThat(result.callbacks).hasSize(0);
+        assertThat(sharedState.get("username").asString()).isEqualTo("amadmin");
+        assertThat(sharedState.isDefined(OBJECT_ATTRIBUTES)).isFalse();
+        verify(idmIntegrationService, never()).storeAttributeInSharedState(any(), any(), any());
+    }
+
+    @Test
+    void shouldNotStoreReservedUsernameAttributeWhenValidationEnabled() throws Exception {
+        // Given
+        ValidatedUsernameNodeV2 node = createNode(true, false);
+        ValidatedUsernameCallback validatedCallback = new ValidatedUsernameCallback("Username",
+                json(array()), false, List.of());
+        validatedCallback.setUsername("amadmin");
+        JsonValue sharedState = json(object());
+        TreeContext context = createTreeContext(singletonList(validatedCallback), sharedState);
+        setupValidationMocksWithSuccess();
+        given(reservedUsernameValidator.isReservedUsername("amadmin")).willReturn(true);
+
+        // When
+        Action result = node.process(context);
+
+        // Then
+        assertThat(result.callbacks).hasSize(0);
+        assertThat(sharedState.get("username").asString()).isEqualTo("amadmin");
+        assertThat(sharedState.isDefined(OBJECT_ATTRIBUTES)).isFalse();
+        verify(idmIntegrationService, never()).storeAttributeInSharedState(any(), any(), any());
+    }
+
+    @Test
     void shouldStoreUsernameWhenValidationPasses() throws Exception {
         // Given
         ValidatedUsernameNodeV2 node = createNode(true, false);
@@ -320,7 +371,7 @@ public class ValidatedUsernameNodeV2Test {
         var config = new TestConfig(validateInput,
                 IdmIntegrationService.DEFAULT_IDM_IDENTITY_ATTRIBUTE, prepopulate,
                 autocompleteValues);
-        return new ValidatedUsernameNodeV2(config, realm, idmIntegrationService);
+        return new ValidatedUsernameNodeV2(config, realm, idmIntegrationService, reservedUsernameValidator);
     }
 
     private TreeContext createTreeContext(List<? extends Callback> callbacks, JsonValue sharedState) {

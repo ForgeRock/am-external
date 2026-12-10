@@ -60,11 +60,14 @@ import org.forgerock.openam.core.rest.sms.SmsSchemaGenerator;
 import org.forgerock.openam.core.sms.DefaultConfigService;
 import org.forgerock.openam.core.sms.SmsJsonConverter;
 import org.forgerock.openam.core.sms.SmsJsonConverterFactory;
+import org.forgerock.openam.feature.Features;
 import org.forgerock.openam.rest.RealmContext;
 import org.forgerock.openam.rest.resource.LocaleContext;
 import org.forgerock.openam.scripting.domain.ScriptException;
 import org.forgerock.openam.scripting.domain.ScriptingLanguage;
 import org.forgerock.openam.services.datastore.DataStoreLookup;
+import org.forgerock.openam.sm.ConfigurationAttributes;
+import org.forgerock.openam.sm.ConfigurationAttributesFactory;
 import org.forgerock.services.context.Context;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -79,13 +82,14 @@ import com.sun.identity.authentication.config.AuthenticationTypesCache;
 import com.sun.identity.shared.encode.Base64;
 import com.sun.identity.shared.locale.AMResourceBundleCache;
 import com.sun.identity.sm.SchemaType;
-import com.sun.identity.sm.ServiceConfig;
 import com.sun.identity.sm.ServiceSchema;
 
 @ExtendWith(MockitoExtension.class)
 class AuthTreeNodeCollectionProviderTest {
     @Mock
     private ServiceSchema serviceSchema;
+    @Mock
+    private Features features;
     @Mock
     private List<ServiceSchema> subSchemaPath;
     @Mock
@@ -96,8 +100,6 @@ class AuthTreeNodeCollectionProviderTest {
     private RealmContext mockRealmContext;
     @Mock
     private LocaleContext localeContext;
-    @Mock
-    private ServiceConfig mockServiceConfig;
     @Mock
     private DataStoreLookup dataStoreLookup;
     @Mock
@@ -143,7 +145,7 @@ class AuthTreeNodeCollectionProviderTest {
     private AuthTreeNodeCollectionProvider getAuthTreeNodeCollectionProvider(boolean isDeprecated) {
         var dependencies = new SmsResourceProviderContext(AMResourceBundleCache.getInstance(), Locale.UK,
                 jsonConverterFactory, dataStoreLookup, amAuthenticationManagerFactory, authenticationTypesCache,
-                schemaGeneratorFactory, null, null, defaultConfigService);
+                schemaGeneratorFactory, null, null, defaultConfigService, features);
         return new AuthTreeNodeCollectionProvider(dependencies, serviceSchema, SchemaType.ORGANIZATION, serviceSchema,
                 subSchemaPath, "", false, nodeFactory, outcomeJsonConverter, scriptGenerator,
                 isDeprecated ? Stability.DEPRECATED : Stability.STABLE, nodeUpgrader, nodeRegistry);
@@ -165,7 +167,8 @@ class AuthTreeNodeCollectionProviderTest {
                 .willReturn(object(field("id", outcome.id), field("display", outcome.displayName)));
 
         // when
-        final JsonValue outcomes = provider.getJsonValue("", "", mockServiceConfig, mockContext).get(OUTCOMES);
+        ConfigurationAttributes attributes = ConfigurationAttributesFactory.create();
+        final JsonValue outcomes = provider.getJsonValue("", "", attributes, mockContext).get(OUTCOMES);
 
         // then
         assertThat(outcomes.isNotNull()).isTrue();

@@ -42,6 +42,7 @@ import org.forgerock.openam.core.rest.sms.SmsSchemaGenerator;
 import org.forgerock.openam.core.sms.DefaultConfigService;
 import org.forgerock.openam.core.sms.SmsJsonConverter;
 import org.forgerock.openam.core.sms.SmsJsonConverterFactory;
+import org.forgerock.openam.feature.Features;
 import org.forgerock.openam.sm.ConfigurationAttributesFactory;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -60,6 +61,8 @@ class ConfigProviderNodeCollectionProviderTest {
 
     @Mock
     private ServiceSchema schema;
+    @Mock
+    private Features features;
     @Mock
     private SchemaGeneratorFactory schemaGeneratorFactory;
     @Mock
@@ -99,7 +102,7 @@ class ConfigProviderNodeCollectionProviderTest {
 
     private ConfigProviderNodeCollectionProvider getCollectionProvider(boolean isDeprecated) {
         var dependencies = new SmsResourceProviderContext(null, null, converterFactory, null, null, cache,
-                schemaGeneratorFactory, null, null, defaultConfigService);
+                schemaGeneratorFactory, null, null, defaultConfigService, features);
         return new ConfigProviderNodeCollectionProvider(dependencies, schema, schema, "", null, null,
                 schemaGeneratorFactory, null, nodeRegistry,
                 isDeprecated ? Stability.DEPRECATED : Stability.STABLE, nodeUpgrader, coreWrapper);

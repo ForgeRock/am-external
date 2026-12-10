@@ -37,6 +37,7 @@ import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
@@ -162,6 +163,40 @@ public class OathDeviceStorageNodeTest {
         assertThat(storedSettings).isNotNull();
         assertThat(storedSettings.getRecoveryCodes()).hasSize(2);
         assertThat(storedSettings.getRecoveryCodes()).allMatch(code -> !code.isEmpty());
+    }
+
+    @Test
+    void existingRecoveryCodesAreReusedOnDeferredSave()
+            throws NodeProcessException, IOException, DevicePersistenceException {
+        // Given
+        DeviceJsonUtils<OathDeviceSettings> deviceJsonUtils = new DeviceJsonUtils<>(OathDeviceSettings.class);
+        OathDeviceSettings deviceSettings = getDeviceSettings();
+        deviceSettings.setRecoveryCodes(Arrays.asList("existingCode1", "existingCode2"));
+        when(realm.asPath()).thenReturn("root");
+        OathDeviceProfileHelper helper = new OathDeviceProfileHelper(
+                realm, deviceJsonUtils, profileManager, recoveryCodeGenerator);
+        doNothing().when(profileManager).saveDeviceProfile(anyString(), anyString(), any());
+
+        initNode(helper);
+
+        TreeContext context = getContext(getOathDeviceProfileFromSharedState(true));
+        context.sharedState.put(OATH_DEVICE_PROFILE_KEY, helper.encodeDeviceSettings(deviceSettings));
+
+        doReturn(userIdentity).when(node).getIdentity(any());
+        when(userIdentity.getName()).thenReturn("rod");
+        doNothing().when(node).setUserToNotSkippable(any(), anyString());
+
+        // When
+        Action result = node.process(context);
+
+        // Then
+        assertThat(result.outcome).isEqualTo(SUCCESS_OUTCOME_ID);
+        assertThat(result.transientState).isNull();
+        OathDeviceSettings storedSettings = helper.getDeviceProfileFromSharedState(
+                context, OATH_DEVICE_PROFILE_KEY);
+        assertThat(storedSettings.getRecoveryCodes()).hasSize(2);
+        assertThat(storedSettings.getRecoveryCodes()).allMatch(code -> !code.isEmpty());
+        verifyNoInteractions(recoveryCodeGenerator);
     }
 
     @Test

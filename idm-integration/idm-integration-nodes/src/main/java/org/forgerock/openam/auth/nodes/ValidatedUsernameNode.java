@@ -36,6 +36,7 @@ import javax.security.auth.callback.NameCallback;
 
 import jakarta.inject.Inject;
 
+import org.forgerock.am.identity.application.ReservedUsernameValidator;
 import org.forgerock.json.JsonValue;
 import org.forgerock.openam.annotations.sm.Attribute;
 import org.forgerock.openam.auth.node.api.Action;
@@ -72,6 +73,11 @@ public class ValidatedUsernameNode extends SingleOutcomeNode {
      * The realm in which this node is running.
      */
     protected final Realm realm;
+
+    /**
+     * Validator used to detect usernames that refer to reserved users.
+     */
+    protected final ReservedUsernameValidator reservedUsernameValidator;
 
     /**
      * The callback used to collect the username.
@@ -123,13 +129,15 @@ public class ValidatedUsernameNode extends SingleOutcomeNode {
      * @param config the config for the node
      * @param realm the realm for the tree
      * @param idmIntegrationService the IdmIntegrationService object
+     * @param reservedUsernameValidator the validator used to detect reserved usernames
      */
     @Inject
     public ValidatedUsernameNode(@Assisted ValidatedUsernameNode.Config config, @Assisted Realm realm,
-            IdmIntegrationService idmIntegrationService) {
+            IdmIntegrationService idmIntegrationService, ReservedUsernameValidator reservedUsernameValidator) {
         this.config = config;
         this.realm = realm;
         this.idmIntegrationService = idmIntegrationService;
+        this.reservedUsernameValidator = reservedUsernameValidator;
     }
 
     @Override
@@ -166,7 +174,12 @@ public class ValidatedUsernameNode extends SingleOutcomeNode {
 
         JsonValue sharedState = context.sharedState.copy();
         if (!username.isEmpty()) {
-            idmIntegrationService.storeAttributeInState(sharedState, config.usernameAttribute(), username);
+            if (reservedUsernameValidator.isReservedUsername(username)) {
+                // Leave the objectAttributes value unset because IDM does not manage reserved users
+                logger.warn("Not storing collected username attribute because it refers to a reserved user");
+            } else {
+                idmIntegrationService.storeAttributeInState(sharedState, config.usernameAttribute(), username);
+            }
             // Also store the username in "the usual place" for interoperability with older nodes
             sharedState.put(USERNAME, username);
         }

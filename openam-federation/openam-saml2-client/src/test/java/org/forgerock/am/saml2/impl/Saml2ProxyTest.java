@@ -11,7 +11,7 @@
  * Header, with the fields enclosed by brackets [] replaced by your own identifying
  * information: "Portions copyright [year] [name of copyright owner]".
  *
- * Copyright 2015-2025 Ping Identity Corporation.
+ * Copyright 2015-2026 Ping Identity Corporation.
  */
 package org.forgerock.am.saml2.impl;
 
@@ -494,6 +494,97 @@ public class Saml2ProxyTest {
                 Arguments.of((String) null, (AuthnRequest) null),
                 Arguments.of("idpEntityId", mock(AuthnRequest.class))
         );
+    }
+
+    @Test
+    void shouldApplyOneTimeUseProtectionForPaosBinding() throws SAML2Exception, IOException {
+        // Given
+        try (MockedStatic<SAMLUtils> samlUtilsMock = mockStatic(SAMLUtils.class);
+             MockedStatic<ConfigurationManager> configurationManagerMock = setupConfigurationManagerMock();
+             MockedStatic<SAML2Utils> saml2UtilsMock = mockStatic(SAML2Utils.class);
+             MockedStatic<SystemPropertiesManager> systemPropertiesManagerMock = setupSystemPropertiesManagerMock();
+             MockedStatic<FSUtils> fsUtilsMock = mockStatic(FSUtils.class);
+             MockedStatic<MonitorManager> monitorManagerMock = mockStatic(MonitorManager.class);
+             MockedStatic<SPACSUtils> spacsUtilsMock = mockStatic(SPACSUtils.class);
+             MockedStatic<SAML2MetaUtils> saml2MetaUtilsMock = mockStatic(SAML2MetaUtils.class);
+             MockedStatic<SAML2FailoverUtils> saml2FailoverUtilsMock = mockStatic(SAML2FailoverUtils.class);
+             MockedStatic<CookieUtils> cookieUtilsMock = mockStatic(CookieUtils.class)) {
+
+            String spEntityId = "testSpEntityId";
+            String metaAlias = "testMetaAlias";
+            String realm = "testRealm";
+
+            HttpServletRequest mockRequest = mock(HttpServletRequest.class);
+            StringBuffer requestURL = new StringBuffer();
+            when(mockRequest.getRequestURL()).thenReturn(requestURL);
+            HttpServletResponse mockResponse = mock(HttpServletResponse.class);
+
+            SAML2MetaManager metaManager = mock(SAML2MetaManager.class);
+            when(metaManager.getEntityByMetaAlias(any())).thenReturn(spEntityId);
+            saml2UtilsMock.when(SAML2Utils::getSAML2MetaManager).thenReturn(metaManager);
+
+            var spConfigAttributes = Map.of();
+            saml2UtilsMock.when(() -> SAML2Utils.getAllAttributesFromSSOConfig(realm, spEntityId, SP_ROLE))
+                    .thenReturn(spConfigAttributes);
+            var idpConfigAttributes = Map.of();
+            saml2UtilsMock.when(() -> SAML2Utils.getAllAttributesFromSSOConfig(realm, "idpEntityId", IDP_ROLE))
+                    .thenReturn(idpConfigAttributes);
+
+            var encodedLocation = Base64url.encode(COOKIE_LOCATION);
+            cookieUtilsMock.when(() -> CookieUtils.getCookieValueFromReq(mockRequest, AM_LOCATION_COOKIE))
+                    .thenReturn(encodedLocation);
+
+            ResponseInfo responseInfo = mock(ResponseInfo.class);
+            given(responseInfo.getProfileBinding()).willReturn(SAML2Constants.PAOS);
+            spacsUtilsMock.when(() -> SPACSUtils.getResponse(any(), any(), any(), any(), any()))
+                    .thenReturn(responseInfo);
+
+            saml2MetaUtilsMock.when(() -> SAML2MetaUtils.getMetaAliasByUri(anyString())).thenReturn(metaAlias);
+            saml2MetaUtilsMock.when(() -> SAML2MetaUtils.getRealmByMetaAlias(metaAlias))
+                    .thenReturn(realm);
+
+            Map smap = mockSamlMap("idpEntityId", null);
+            Assertion assertion = (Assertion) smap.get(SAML2Constants.POST_ASSERTION);
+            when(assertion.getID()).thenReturn("testEcpAssertionId");
+
+            saml2UtilsMock.when(() -> SAML2Utils.verifyResponse(mockRequest, mockResponse,
+                            responseInfo.getResponse(), realm, spEntityId, responseInfo.getProfileBinding()))
+                    .thenReturn(smap);
+
+            // When
+            saml2Proxy.processSamlResponse(mockRequest, mockResponse);
+
+            // Then — PAOS responses get the same one-time-use replay protection as POST
+            saml2FailoverUtilsMock.verify(() -> SAML2FailoverUtils.saveSAML2TokenWithoutSecondaryKey(
+                    "testEcpAssertionId", SAML2Constants.ONETIME, 123456L));
+
+            ArgumentCaptor<String> urlCaptor = ArgumentCaptor.forClass(String.class);
+            verify(mockResponse).sendRedirect(urlCaptor.capture());
+            var redirectUrl = urlCaptor.getValue();
+            assertThat(redirectUrl).startsWith(COOKIE_LOCATION).contains(SAML_OBJECT_KEY_PARAM);
+
+            ArgumentCaptor<SAMLScriptedBindingObjectImpl> samlScriptedBindingObjectCaptor =
+                    ArgumentCaptor.forClass(SAMLScriptedBindingObjectImpl.class);
+            saml2FailoverUtilsMock.verify(() ->
+                    SAML2FailoverUtils.saveSAML2TokenWithoutSecondaryKey(anyString(),
+                            samlScriptedBindingObjectCaptor.capture()));
+            var samlScriptedBindingObject = samlScriptedBindingObjectCaptor.getValue();
+
+            assertThat(samlScriptedBindingObject).extracting(
+                            SAMLScriptedBindingObjectImpl::getRawAuthnRequest,
+                            SAMLScriptedBindingObject::getFlowInitiator,
+                            SAMLScriptedBindingObject::getApplicationId,
+                            SAMLScriptedBindingObject::getIdpAttributes,
+                            SAMLScriptedBindingObject::getSpAttributes,
+                            SAMLScriptedBindingObjectImpl::getRawAssertion)
+                    .containsExactly(
+                            smap.get(SAML2Constants.AUTHN_REQUEST),
+                            FlowInitiator.IDP.name(),
+                            spEntityId,
+                            idpConfigAttributes,
+                            spConfigAttributes,
+                            smap.get(SAML2Constants.POST_ASSERTION));
+        }
     }
 
     private MockedStatic<SystemPropertiesManager> setupSystemPropertiesManagerMock() {

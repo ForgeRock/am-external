@@ -11,7 +11,7 @@
  * Header, with the fields enclosed by brackets [] replaced by your own identifying
  * information: "Portions copyright [year] [name of copyright owner]".
  *
- * Copyright 2015-2025 Ping Identity Corporation.
+ * Copyright 2015-2026 Ping Identity Corporation.
  */
 package org.forgerock.am.saml2.impl;
 
@@ -196,7 +196,8 @@ public final class Saml2Proxy {
         //survival time is one hour
         Assertion assertion = (Assertion) smap.get(SAML2Constants.POST_ASSERTION);
 
-        if (respInfo.getProfileBinding().equals(SAML2Constants.HTTP_POST)) {
+        if (respInfo.getProfileBinding().equals(SAML2Constants.HTTP_POST)
+                || respInfo.getProfileBinding().equals(SAML2Constants.PAOS)) {
             String assertionId = assertion.getID();
             SPCache.assertionByIDCache.put(assertionId, SAML2Constants.ONETIME);
 

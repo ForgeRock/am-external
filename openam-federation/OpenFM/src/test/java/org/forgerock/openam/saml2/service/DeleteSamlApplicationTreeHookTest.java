@@ -137,8 +137,10 @@ class DeleteSamlApplicationTreeHookTest {
         }
     }
 
+    // A return into a pinned IdP application journey: the request carries the inbound application-context key
+    // (which must be preserved for subsequent journeys) as well as this flow's response key.
     @Test
-    void shouldPreferSamlObjectKeyOverResponseKeyWhenBothPresent() {
+    void shouldPreferResponseKeyOverSamlObjectKeyWhenBothPresent() {
         // Given
         String samlKey = "saml-key";
         String responseKey = "response-key";
@@ -152,9 +154,9 @@ class DeleteSamlApplicationTreeHookTest {
             hook.accept();
 
             // Then
-            failoverUtils.verify(() -> SAML2FailoverUtils.deleteSAML2Token(samlKey));
-            Assertions.assertThat(SPCache.samlDataHash.containsKey(samlKey)).isFalse();
-            Assertions.assertThat(SPCache.samlDataHash.containsKey(responseKey)).isTrue();
+            failoverUtils.verify(() -> SAML2FailoverUtils.deleteSAML2Token(responseKey));
+            Assertions.assertThat(SPCache.samlDataHash.containsKey(responseKey)).isFalse();
+            Assertions.assertThat(SPCache.samlDataHash.containsKey(samlKey)).isTrue();
         } finally {
             SPCache.samlDataHash.remove(samlKey);
             SPCache.samlDataHash.remove(responseKey);

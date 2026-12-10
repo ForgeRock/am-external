@@ -24,6 +24,7 @@ import static org.forgerock.openam.auth.nodes.x509.CertificateCollectorNode.Cert
 import static org.forgerock.openam.auth.nodes.x509.CertificateCollectorNode.CertificateCollectorOutcome.NOT_COLLECTED;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 import java.math.BigInteger;
 import java.security.GeneralSecurityException;
@@ -250,12 +251,14 @@ public class CertificateCollectorNodeTest {
         assertThat(collectedCertificateJson.get(0).getObject()).isEqualTo(userCertificate);
     }
 
-    @Test
-    void shouldCollectIfCollectionMethodEitherAndHeaderProvided()
+    @ParameterizedTest
+    @ValueSource(strings = {"trustedHost", "any"})
+    void shouldCollectIfCollectionMethodEitherAndHeaderProvidedFromTrustedHost(String trustedRemoteHost)
             throws NodeProcessException, CertificateException {
         given(config.certificateCollectionMethod())
                 .willReturn(CertificateCollectorNode.CertificateCollectionMethod.EITHER);
         given(config.clientCertificateHttpHeaderName()).willReturn(Optional.of(HEADER_NAME));
+        given(config.trustedRemoteHosts()).willReturn(Set.of(trustedRemoteHost));
 
         X509Certificate certificate = generateCASignedCertificate("uid=user");
 
@@ -271,6 +274,50 @@ public class CertificateCollectorNodeTest {
 
         // Then
         assertThat(action.outcome).isEqualTo(COLLECTED.name());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"otherHost", ""})
+    void shouldNotCollectIfCollectionMethodEitherAndHeaderProvidedFromUntrustedHost(String trustedRemoteHost)
+            throws NodeProcessException, CertificateException {
+        Set<String> trustedRemoteHosts = trustedRemoteHost.isEmpty() ? Set.of() : Set.of(trustedRemoteHost);
+        given(config.certificateCollectionMethod())
+                .willReturn(CertificateCollectorNode.CertificateCollectionMethod.EITHER);
+        given(config.clientCertificateHttpHeaderName()).willReturn(Optional.of(HEADER_NAME));
+        given(config.trustedRemoteHosts()).willReturn(trustedRemoteHosts);
+
+        X509Certificate certificate = generateCASignedCertificate("uid=user");
+        ListMultimap<String, String> headers = ImmutableListMultimap.of(
+                HEADER_NAME, new String(Base64.encodeBase64(certificate.getEncoded())));
+        TreeContext treeContext = getContext(json(object()), headers);
+
+        Action action = certificateCollectorNode.process(treeContext);
+
+        assertThat(action.outcome).isEqualTo(NOT_COLLECTED.name());
+        verifyNoInteractions(certificateDecoder);
+    }
+
+    @Test
+    void shouldCollectFromRequestIfCollectionMethodEitherAndRequestProvidedFromUntrustedHost()
+            throws NodeProcessException, CertificateException {
+        X509Certificate requestCertificate = generateCASignedCertificate("uid=user");
+        given(config.certificateCollectionMethod())
+                .willReturn(CertificateCollectorNode.CertificateCollectionMethod.EITHER);
+        given(request.getAttribute("jakarta.servlet.request.X509Certificate"))
+                .willReturn(new X509Certificate[]{requestCertificate});
+        given(config.trustedRemoteHosts()).willReturn(Set.of("otherHost"));
+
+        X509Certificate headerCertificate = generateCASignedCertificate("uid=injected");
+        ListMultimap<String, String> headers = ImmutableListMultimap.of(
+                HEADER_NAME, new String(Base64.encodeBase64(headerCertificate.getEncoded())));
+        TreeContext treeContext = getContext(json(object()), headers);
+
+        Action action = certificateCollectorNode.process(treeContext);
+
+        assertThat(action.outcome).isEqualTo(COLLECTED.name());
+        JsonValue collectedCertificateJson = treeContext.getStateFor(certificateCollectorNode).get("X509Certificate");
+        assertThat(collectedCertificateJson.get(0).getObject()).isEqualTo(requestCertificate);
+        verifyNoInteractions(certificateDecoder);
     }
 
     @Test

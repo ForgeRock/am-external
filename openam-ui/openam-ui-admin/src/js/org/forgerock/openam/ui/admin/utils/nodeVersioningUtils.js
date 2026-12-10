@@ -27,6 +27,18 @@ export const NODE_VERSIONING_PROPERTIES = [
 ];
 
 /**
+ * List of node properties related to node versioning in a config provider node.
+ * Used to omit these properties from node save data. This list differs from the
+ * one above as config provider nodes have legitimate .nodeType and .nodeVersion
+ * properties in their schema
+ */
+export const NODE_VERSIONING_PROPERTIES_CONFIG_PROVIDER = [
+    "version",
+    "versions",
+    "isUpgradable"
+];
+
+/**
  * Compares two versions to test whether version a is greater than version b
  * @param {string} a version A
  * @param {string} b version b
@@ -55,7 +67,10 @@ export const isNodeUpgradable = (currentVersion, availableVersions) => {
  * @returns {object} with the node types versions array and isUpgrdable property
  */
 export const getVersionDataForNodeType = (nodeTypes, node) => {
-    const versions = nodeTypes.find((nodeType) => nodeType._id === node.nodeType)?.versions || [];
+    // ._type._id is a more reliable way of determining the nodes type as some
+    // but sometimes it is not set so fallback to .nodeType in those cases
+    const type = node?._type?._id ? node._type._id : node.nodeType;
+    const versions = nodeTypes.find((nodeType) => nodeType._id === type)?.versions || [];
     let isUpgradable;
     // Nodes outside of page nodes have the property version, nodes within a
     // page node have the property nodeVersion

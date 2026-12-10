@@ -53,8 +53,6 @@ import java.util.MissingResourceException;
 import java.util.Optional;
 import java.util.Set;
 
-import jakarta.inject.Inject;
-
 import org.forgerock.am.trees.api.NodeRegistry;
 import org.forgerock.am.trees.api.NodeUpgrader;
 import org.forgerock.api.annotations.Action;
@@ -102,8 +100,9 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.google.inject.assistedinject.Assisted;
 import com.sun.identity.shared.encode.Base64;
 import com.sun.identity.sm.SchemaType;
-import com.sun.identity.sm.ServiceConfig;
 import com.sun.identity.sm.ServiceSchema;
+
+import jakarta.inject.Inject;
 
 /**
  * An SMS collection provider for Auth Tree Nodes which adds the {@link #listOutcomes} action.
@@ -401,9 +400,9 @@ public class AuthTreeNodeCollectionProvider extends SmsCollectionProvider {
     }
 
     @Override
-    protected JsonValue getJsonValue(String resourceId, String realm, ServiceConfig config, Context context)
-            throws InternalServerErrorException {
-        final JsonValue result = super.getJsonValue(resourceId, realm, config, context);
+    protected JsonValue getJsonValue(String resourceId, String realm, ConfigurationAttributes attributes,
+            Context context) throws InternalServerErrorException {
+        final JsonValue result = super.getJsonValue(resourceId, realm, attributes, context);
         result.get(DATA_ATTRIBUTE_TYPE).put(VERSION, getServiceVersion());
         result.put(OUTCOMES, getOutcomes(context,
                 new PreferredLocales(singletonList(context.asContext(LocaleContext.class).getLocale())), result));
