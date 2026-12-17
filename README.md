@@ -17,6 +17,7 @@ Product Version   |  Branch Name
 AM 8.1.2          |  releases/8.1.2
 AM 8.1.1          |  releases/8.1.1
 AM 8.1.0          |  releases/8.1.0
+AM 8.0.3          |  releases/8.0.3
 AM 8.0.2          |  releases/8.0.2
 AM 8.0.1          |  releases/8.0.1
 AM 8.0.0          |  releases/8.0.0
