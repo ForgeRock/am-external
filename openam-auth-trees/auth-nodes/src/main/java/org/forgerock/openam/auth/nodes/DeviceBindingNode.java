@@ -11,12 +11,15 @@
  * Header, with the fields enclosed by brackets [] replaced by your own identifying
  * information: "Portions copyright [year] [name of copyright owner]".
  *
- * Copyright 2023-2025 Ping Identity Corporation.
+ * Copyright 2023-2026 Ping Identity Corporation.
  */
 
 package org.forgerock.openam.auth.nodes;
 
 import static java.util.Collections.emptySet;
+import static org.forgerock.json.JsonValue.field;
+import static org.forgerock.json.JsonValue.json;
+import static org.forgerock.json.JsonValue.object;
 import static org.forgerock.openam.auth.node.api.Action.send;
 import static org.forgerock.openam.auth.nodes.helpers.IdmIntegrationHelper.getLocalisedMessage;
 import static org.forgerock.openam.utils.CollectionUtils.getFirstItem;
@@ -46,14 +49,13 @@ import org.forgerock.openam.auth.node.api.Action;
 import org.forgerock.openam.auth.node.api.Node;
 import org.forgerock.openam.auth.node.api.NodeProcessException;
 import org.forgerock.openam.auth.node.api.NodeState;
+import org.forgerock.openam.auth.node.api.NodeUserIdentityProvider;
 import org.forgerock.openam.auth.node.api.OutputState;
 import org.forgerock.openam.auth.node.api.TreeContext;
-import org.forgerock.openam.auth.node.api.NodeUserIdentityProvider;
 import org.forgerock.openam.auth.nodes.x509.CertificateUtils;
 import org.forgerock.openam.authentication.callbacks.DeviceBindingCallback;
 import org.forgerock.openam.core.realms.Realm;
 import org.forgerock.openam.core.rest.devices.DevicePersistenceException;
-import org.forgerock.openam.core.rest.devices.DeviceSettings;
 import org.forgerock.openam.core.rest.devices.binding.DeviceBindingJsonUtils;
 import org.forgerock.openam.core.rest.devices.binding.DeviceBindingManager;
 import org.forgerock.openam.core.rest.devices.binding.DeviceBindingSettings;
@@ -91,6 +93,7 @@ public class DeviceBindingNode implements Node, DeviceBinding {
     static final String CLIENT_ERROR_OUTCOMES = "clientErrorOutcomes";
     static final String PLATFORM = "platform";
     static final String IOS = "ios";
+    static final String AUDIT_FAILURE_REASON = "failureReason";
     private final Config config;
     private final NodeUserIdentityProvider identityProvider;
     private final DeviceBindingManager deviceBindingManager;
@@ -100,6 +103,7 @@ public class DeviceBindingNode implements Node, DeviceBinding {
     private final Realm realm;
 
     private static final List<String> DEFAULT_CLIENT_ERROR_OUTCOMES = List.of("Unsupported", "Abort", "Timeout");
+    private String auditFailure;
 
     /**
      * Configuration for the node.
@@ -255,6 +259,7 @@ public class DeviceBindingNode implements Node, DeviceBinding {
                 throw new NodeProcessException("User does not exist or inactive");
             }
         } catch (Exception e) {
+            auditFailure = e.getMessage();
             throw new NodeProcessException("Failed to lookup user", e);
         }
 
@@ -269,6 +274,7 @@ public class DeviceBindingNode implements Node, DeviceBinding {
                 }
             } catch (DevicePersistenceException e) {
                 logger.error("An error occurred while retrieving user's device", e);
+                auditFailure = e.getMessage();
                 return Action.goTo(FAILURE_OUTCOME_ID).build();
             }
         }
@@ -288,6 +294,7 @@ public class DeviceBindingNode implements Node, DeviceBinding {
                 persist(context, nodeState, deviceBindingCallback.get(), username, userRealm, jwk);
             } catch (Exception e) {
                 logger.warn("Device Binding failed:", e);
+                auditFailure = e.getMessage();
                 return Action.goTo(FAILURE_OUTCOME_ID).build();
             }
 
@@ -302,7 +309,7 @@ public class DeviceBindingNode implements Node, DeviceBinding {
         }
     }
 
-    private DeviceSettings persist(TreeContext context, NodeState nodeState,
+    private void persist(TreeContext context, NodeState nodeState,
             DeviceBindingCallback deviceBindingCallback, String username,
             String realm, JWK jwk) throws DevicePersistenceException, IOException {
         //Get device name, if empty use default
@@ -324,7 +331,6 @@ public class DeviceBindingNode implements Node, DeviceBinding {
             //persist to storage
             deviceBindingManager.saveDeviceProfile(username, realm, device);
         }
-        return device;
     }
 
     private void validateClaim(NodeState nodeState, SignedJwt signedJwt) throws NodeProcessException {
@@ -429,5 +435,13 @@ public class DeviceBindingNode implements Node, DeviceBinding {
         return new OutputState[]{
             new OutputState(DEVICE, Map.of(SUCCESS_OUTCOME_ID, false))
         };
+    }
+
+    @Override
+    public JsonValue getAuditEntryDetail() {
+        if (StringUtils.isNotEmpty(auditFailure)) {
+            return json(object(field(AUDIT_FAILURE_REASON, auditFailure)));
+        }
+        return Node.super.getAuditEntryDetail();
     }
 }

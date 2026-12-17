@@ -24,7 +24,7 @@
  *
  * $Id: QuerySignatureUtil.java,v 1.2 2008/06/25 05:47:45 qcheng Exp $
  *
- * Portions Copyrighted 2015-2025 Ping Identity Corporation.
+ * Portions Copyrighted 2015-2026 Ping Identity Corporation.
  */
 package com.sun.identity.saml2.common;
 
@@ -41,8 +41,12 @@ import java.security.SignatureException;
 import java.security.cert.X509Certificate;
 import java.security.interfaces.ECPublicKey;
 import java.security.spec.ECParameterSpec;
+import java.util.Arrays;
+import java.util.Map;
 import java.util.Set;
 import java.util.StringTokenizer;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import org.apache.xml.security.algorithms.JCEMapper;
 import org.forgerock.openam.federation.util.XmlSecurity;
@@ -52,6 +56,7 @@ import org.forgerock.util.annotations.VisibleForTesting;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.sun.identity.shared.configuration.SystemPropertiesManager;
 import com.sun.identity.shared.encode.Base64;
 
 /**
@@ -62,6 +67,13 @@ public class QuerySignatureUtil {
 
     private static final Logger logger = LoggerFactory.getLogger(QuerySignatureUtil.class);
     private static final String SIGNATURE = "Signature";
+    /**
+     * The query parameters covered by, or governing, a redirect binding signature. A signed redirect binding
+     * message carries each of these at most once, and exactly one of SAMLRequest/SAMLResponse.
+     */
+    private static final Set<String> PROTOCOL_QUERY_PARAMETERS = Set.of(SAML2Constants.SAML_REQUEST,
+            SAML2Constants.SAML_RESPONSE, SAML2Constants.RELAY_STATE, SAML2Constants.SIG_ALG,
+            SAML2Constants.SIGNATURE);
 
     static {
         XmlSecurity.init();
@@ -127,19 +139,28 @@ public class QuerySignatureUtil {
      * @throws SAML2Exception if there is an error during verification.
      */
     public static boolean verify(
-        String queryString, 
+        String queryString,
         Set<X509Certificate> verificationCerts
     ) throws SAML2Exception {
-        
+        return verify(queryString, verificationCerts, strictParameterValidationEnabled());
+    }
+
+    @VisibleForTesting
+    static boolean verify(
+        String queryString,
+        Set<X509Certificate> verificationCerts,
+        boolean strictParameterValidation
+    ) throws SAML2Exception {
+
         String classMethod =
             "QuerySignatureUtil.verify: ";
         if (queryString == null ||
             queryString.length() == 0 || verificationCerts.isEmpty()) {
-            
+
             logger.error(
                 classMethod +
-                "Input query string or certificate is null");       
-            throw new SAML2Exception( 
+                "Input query string or certificate is null");
+            throw new SAML2Exception(
                 SAML2Utils.bundle.getString("nullInput"));
         }
         if (logger.isDebugEnabled()) {
@@ -147,6 +168,7 @@ public class QuerySignatureUtil {
                 classMethod +
                 "Query string to be verifed:\n" + queryString);
         }
+        checkForParameterPollution(queryString, strictParameterValidation);
         StringTokenizer st = new
             StringTokenizer(queryString, "&");
         String token = null;
@@ -255,6 +277,67 @@ public class QuerySignatureUtil {
             throw new SAML2Exception(nsae);
         }
         return isValidSignature(sig, verificationCerts, newQueryString.getBytes(), signature);
+    }
+
+    /**
+     * Validates that SAML protocol parameters in the signed query string are unique and unambiguous.
+     * Strict validation rejects invalid query strings; compatibility mode preserves legacy handling and records
+     * validation results for compatibility assessment. See OPENAM-28806.
+     */
+    private static void checkForParameterPollution(String queryString, boolean strictParameterValidation)
+            throws SAML2Exception {
+        boolean polluted = hasPollutedParameters(queryString);
+        if (strictParameterValidation) {
+            if (polluted) {
+                logger.error("QuerySignatureUtil.verify: rejecting query string with duplicate or conflicting"
+                        + " SAML protocol parameters");
+                throw new SAML2Exception(SAML2Utils.bundle.getString("invalidQueryParameters"));
+            }
+        } else {
+            if (polluted) {
+                logger.warn("QuerySignatureUtil.verify: query string contains duplicate or conflicting SAML"
+                        + " protocol parameters; the verified signature may not cover the parameter values"
+                        + " that consumers will process. Remove"
+                        + " am.saml2.redirect.binding.strict.parameter.validation to reject such requests.");
+            }
+        }
+    }
+
+    /**
+     * Matches decoded parameter names exactly when validating SAML protocol parameters.
+     */
+    private static boolean hasPollutedParameters(String queryString) {
+        Map<String, Long> occurrences = Arrays.stream(queryString.split("&"))
+                .filter(parameter -> !parameter.isEmpty())
+                .map(QuerySignatureUtil::getParameterName)
+                .map(rawName -> {
+                    try {
+                        return urlDecodeQueryParameterNameOrValue(rawName);
+                    } catch (IllegalArgumentException e) {
+                        // Malformed encoding - the servlet container will not resolve this to a protocol
+                        // parameter either.
+                        return rawName;
+                    }
+                })
+                .filter(PROTOCOL_QUERY_PARAMETERS::contains)
+                .collect(Collectors.groupingBy(Function.identity(), Collectors.counting()));
+        return occurrences.values().stream().anyMatch(count -> count > 1)
+                || (occurrences.containsKey(SAML2Constants.SAML_REQUEST)
+                    && occurrences.containsKey(SAML2Constants.SAML_RESPONSE));
+    }
+
+    /**
+     * Returns the raw (still URL-encoded) parameter name from a query-string parameter: the portion before the
+     * first {@code '='}, or the whole string when the parameter carries no value.
+     */
+    private static String getParameterName(String parameter) {
+        int valueIndex = parameter.indexOf('=');
+        return valueIndex == -1 ? parameter : parameter.substring(0, valueIndex);
+    }
+
+    private static boolean strictParameterValidationEnabled() {
+        return SystemPropertiesManager.getAsBoolean(
+                "am.saml2.redirect.binding.strict.parameter.validation", true);
     }
 
     @VisibleForTesting

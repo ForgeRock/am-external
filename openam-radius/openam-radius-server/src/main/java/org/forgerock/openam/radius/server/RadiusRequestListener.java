@@ -12,7 +12,7 @@
  * information: "Portions copyright [year] [name of copyright owner]".
  *
  * Copyrighted 2015 Intellectual Reserve, Inc (IRI)
- * Portions Copyrighted 2018-2025 Ping Identity Corporation.
+ * Portions Copyrighted 2018-2026 Ping Identity Corporation.
  */
 package org.forgerock.openam.radius.server;
 
@@ -104,6 +104,11 @@ public class RadiusRequestListener implements Runnable {
     private final MessageAuthenticatorCalculator messageAuthenticatorCalculator;
 
     /**
+     * Feature gating whether the declared packet length field bounds attribute parsing (OPENAM-29410).
+     */
+    private final boolean enforceDeclaredPacketLength;
+
+    /**
      * Construct listener, opens the DatagramChannel to receive requests, sets up the thread pool, and launches the
      * listener's thread which will capture the requests, drop unauthorized clients, and spool to the thread pool.
      *
@@ -113,13 +118,15 @@ public class RadiusRequestListener implements Runnable {
      * @param accessRequestHandlerFactory used to obtain access request handler classes for specific clients, as defined
      *            in the configuration.
      * @param messageAuthenticatorCalculator used to calculate the Message-Authenticator attribute value.
+     * @param enforceDeclaredPacketLength whether the declared packet length field bounds attribute parsing.
      * @throws RadiusLifecycleException when the config is insufficient or invalid.
      */
     public RadiusRequestListener(final RadiusServiceConfig config,
             final ExecutorService executorService,
             final EventBus eventBus,
             final AccessRequestHandlerFactory accessRequestHandlerFactory,
-            MessageAuthenticatorCalculator messageAuthenticatorCalculator)
+            MessageAuthenticatorCalculator messageAuthenticatorCalculator,
+            boolean enforceDeclaredPacketLength)
             throws RadiusLifecycleException {
         LOG.warn("RADIUS service enabled. Starting Listener.");
         this.config = config;
@@ -127,6 +134,7 @@ public class RadiusRequestListener implements Runnable {
         this.eventBus = eventBus;
         this.accessRequestHandlerFactory = accessRequestHandlerFactory;
         this.messageAuthenticatorCalculator = messageAuthenticatorCalculator;
+        this.enforceDeclaredPacketLength = enforceDeclaredPacketLength;
 
         // lets get our inbound channel opened and bound
         try {
@@ -315,7 +323,7 @@ public class RadiusRequestListener implements Runnable {
                         messageAuthenticatorCalculator);
 
                 final RadiusRequestHandler requestHandler = new RadiusRequestHandler(accessRequestHandlerFactory,
-                        reqCtx, bfr, eventBus, messageAuthenticatorCalculator);
+                        reqCtx, bfr, eventBus, messageAuthenticatorCalculator, enforceDeclaredPacketLength);
 
                 executorService.execute(requestHandler);
             } catch (final Exception t) {

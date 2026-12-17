@@ -11,7 +11,7 @@
  * Header, with the fields enclosed by brackets [] replaced by your own identifying
  * information: "Portions copyright [year] [name of copyright owner]".
  *
- * Copyright 2020-2025 Ping Identity Corporation.
+ * Copyright 2020-2026 Ping Identity Corporation.
  */
 
 package org.forgerock.openam.auth.nodes;
@@ -60,6 +60,7 @@ import javax.inject.Provider;
 import javax.script.ScriptException;
 
 import org.forgerock.am.identity.application.LegacyIdentityService;
+import org.forgerock.am.identity.application.ReservedUsernameValidator;
 import org.forgerock.json.JsonValue;
 import org.forgerock.json.jose.jws.JwsAlgorithm;
 import org.forgerock.json.resource.NotFoundException;
@@ -135,6 +136,9 @@ public abstract class SocialProviderHandlerNodeTestBase {
     protected IdmIntegrationService idmIntegrationService;
 
     @Mock
+    protected ReservedUsernameValidator reservedUsernameValidator;
+
+    @Mock
     ScriptEvaluatorFactory scriptEvaluatorFactory;
 
     @Mock
@@ -208,6 +212,7 @@ public abstract class SocialProviderHandlerNodeTestBase {
         ScriptResult<Object> scriptResult = mock(ScriptResult.class);
         when(scriptResult.getScriptReturnValue()).thenReturn(nativeJavaObject);
         when(scriptEvaluator.evaluateScript(any(), any(LegacyScriptBindings.class), eq(realm))).thenReturn(scriptResult);
+        when(reservedUsernameValidator.isReservedUsername(any())).thenReturn(false);
         setNodeField();
     }
 
@@ -517,6 +522,55 @@ public abstract class SocialProviderHandlerNodeTestBase {
                 .contains("existingProvider-bob")).isTrue();
         assertThat(context.request.parameters.get("state")).isNull();
         assertThat(context.request.parameters.get("code")).isNull();
+    }
+
+    @Test
+    void shouldThrowExceptionWhenResolvedUsernameIsReserved() throws Exception {
+        // Given
+        Map<String, String[]> parameters = getStateAndCodeAsParameter();
+        when(idmIntegrationService.getObject(any(), any(), any(), any(String.class), any(), any()))
+                .thenThrow(new NotFoundException());
+        when(reservedUsernameValidator.isReservedUsername("amadmin")).thenReturn(true);
+        TreeContext context = new TreeContext(json(object(field(SELECTED_IDP, PROVIDER_NAME))),
+                new ExternalRequestContext.Builder().parameters(parameters).build(),
+                emptyList(), Optional.empty());
+        JsonValue objectData = json(object(field("userName", "amadmin")));
+        when(nativeJavaObject.unwrap()).thenReturn(objectData);
+        ScriptResult<Object> scriptResult = mock(ScriptResult.class);
+        when(scriptResult.getScriptReturnValue()).thenReturn(nativeJavaObject);
+        when(scriptEvaluator.evaluateScript(any(), any(LegacyScriptBindings.class), eq(realm)))
+                .thenReturn(scriptResult);
+        Script nodeScript = Script.builder().setId("2")
+                .setLanguage(ScriptingLanguage.JAVASCRIPT).setName("test")
+                .setScript("return {'userName':'amadmin'};")
+                .setContext(SOCIAL_IDP_PROFILE_TRANSFORMATION).build();
+        when(config.script()).thenReturn(nodeScript);
+
+        // When - Then
+        assertThatThrownBy(() -> node.process(context))
+                .isExactlyInstanceOf(NodeProcessException.class)
+                .hasMessageNotContaining("amadmin");
+        assertThat(context.sharedState.get(OBJECT_ATTRIBUTES).isDefined("userName")).isFalse();
+        assertThat(context.sharedState.isDefined("username")).isFalse();
+    }
+
+    @Test
+    void shouldThrowExceptionWhenExistingUserUsernameIsReserved() throws Exception {
+        // Given
+        Map<String, String[]> parameters = getStateAndCodeAsParameter();
+        when(idmIntegrationService.getObject(any(), any(), any(), any(String.class), any(), any()))
+                .thenReturn(json(object(field("userName", "amadmin"), field(IDPS, array("test-user")))));
+        when(reservedUsernameValidator.isReservedUsername("amadmin")).thenReturn(true);
+        TreeContext context = new TreeContext(json(object(field(SELECTED_IDP, PROVIDER_NAME))),
+                new ExternalRequestContext.Builder().parameters(parameters).build(),
+                emptyList(), Optional.empty());
+
+        // When - Then
+        assertThatThrownBy(() -> node.process(context))
+                .isExactlyInstanceOf(NodeProcessException.class)
+                .hasMessageNotContaining("amadmin");
+        assertThat(context.sharedState.get(OBJECT_ATTRIBUTES).isDefined("userName")).isFalse();
+        assertThat(context.sharedState.isDefined("username")).isFalse();
     }
 
     @Test

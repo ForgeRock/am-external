@@ -11,7 +11,7 @@
  * Header, with the fields enclosed by brackets [] replaced by your own identifying
  * information: "Portions copyright [year] [name of copyright owner]".
  *
- * Copyright 2022-2025 Ping Identity Corporation.
+ * Copyright 2022-2026 Ping Identity Corporation.
  */
 
 package org.forgerock.openam.auth.nodes.oath;
@@ -37,8 +37,10 @@ import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.io.IOException;
 import java.util.Arrays;
 import java.util.Optional;
 
@@ -50,8 +52,12 @@ import org.forgerock.openam.auth.node.api.NodeUserIdentityProvider;
 import org.forgerock.openam.auth.node.api.TreeContext;
 import org.forgerock.openam.auth.nodes.mfa.MultiFactorNodeDelegate;
 import org.forgerock.openam.core.realms.Realm;
+import org.forgerock.openam.core.rest.devices.DeviceJsonUtils;
+import org.forgerock.openam.core.rest.devices.DevicePersistenceException;
 import org.forgerock.openam.core.rest.devices.oath.OathDeviceSettings;
+import org.forgerock.openam.core.rest.devices.oath.UserOathDeviceProfileManager;
 import org.forgerock.openam.core.rest.devices.services.AuthenticatorDeviceServiceFactory;
+import org.forgerock.openam.utils.RecoveryCodeGenerator;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
@@ -74,6 +80,10 @@ public class OathDeviceStorageNodeTest {
     private OathDeviceStorageNode node;
     @Mock
     private NodeUserIdentityProvider identityProvider;
+    @Mock
+    UserOathDeviceProfileManager profileManager;
+    @Mock
+    RecoveryCodeGenerator recoveryCodeGenerator;
 
     @Test
     void processReturnFailureOutcomeIfDeviceDataNotPresentInSharedState() throws Exception {
@@ -115,6 +125,40 @@ public class OathDeviceStorageNodeTest {
                 .containsExactlyInAnyOrder("z0WKEw0Wc8", "Ios4LnA2Qn");
         assertThat(result.transientState.get(RECOVERY_CODE_DEVICE_NAME).asString())
                 .isEqualTo("Oath Device");
+    }
+
+    @Test
+    void existingRecoveryCodesAreReusedOnDeferredSave()
+            throws NodeProcessException, IOException, DevicePersistenceException {
+        // Given
+        DeviceJsonUtils<OathDeviceSettings> deviceJsonUtils = new DeviceJsonUtils<>(OathDeviceSettings.class);
+        OathDeviceSettings deviceSettings = getDeviceSettings();
+        deviceSettings.setRecoveryCodes(Arrays.asList("existingCode1", "existingCode2"));
+        when(realm.asPath()).thenReturn("root");
+        OathDeviceProfileHelper helper = new OathDeviceProfileHelper(
+                realm, deviceJsonUtils, profileManager, recoveryCodeGenerator);
+        doNothing().when(profileManager).saveDeviceProfile(anyString(), anyString(), any());
+
+        initNode(helper);
+
+        TreeContext context = getContext(getOathDeviceProfileFromSharedState(true));
+        context.sharedState.put(OATH_DEVICE_PROFILE_KEY, helper.encodeDeviceSettings(deviceSettings));
+
+        doReturn(userIdentity).when(node).getIdentity(any());
+        when(userIdentity.getName()).thenReturn("rod");
+        doNothing().when(node).setUserToNotSkippable(any(), anyString());
+
+        // When
+        Action result = node.process(context);
+
+        // Then
+        assertThat(result.outcome).isEqualTo(SUCCESS_OUTCOME_ID);
+        assertThat(result.transientState).isNull();
+        OathDeviceSettings storedSettings = helper.getDeviceProfileFromSharedState(
+                context, OATH_DEVICE_PROFILE_KEY);
+        assertThat(storedSettings.getRecoveryCodes()).hasSize(2);
+        assertThat(storedSettings.getRecoveryCodes()).allMatch(code -> !code.isEmpty());
+        verifyNoInteractions(recoveryCodeGenerator);
     }
 
     @Test
@@ -176,15 +220,19 @@ public class OathDeviceStorageNodeTest {
         );
     }
 
-    private void initNode() {
+    private void initNode(OathDeviceProfileHelper helper) {
         node = spy(
                 new OathDeviceStorageNode(
                         realm,
-                        deviceProfileHelper,
+                        helper,
                         new MultiFactorNodeDelegate(mock(AuthenticatorDeviceServiceFactory.class)),
                         identityProvider
                 )
         );
+    }
+
+    private void initNode() {
+        initNode(deviceProfileHelper);
     }
 
 }

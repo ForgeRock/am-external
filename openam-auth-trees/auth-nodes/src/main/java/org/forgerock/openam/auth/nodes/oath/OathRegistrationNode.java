@@ -11,7 +11,7 @@
  * Header, with the fields enclosed by brackets [] replaced by your own identifying
  * information: "Portions copyright [year] [name of copyright owner]".
  *
- * Copyright 2020-2025 Ping Identity Corporation.
+ * Copyright 2020-2026 Ping Identity Corporation.
  */
 
 package org.forgerock.openam.auth.nodes.oath;
@@ -95,8 +95,29 @@ public class OathRegistrationNode extends AbstractMultiFactorNode {
                 .filter(callback -> callback.getSelectedIndex() == NEXT_OPTION)
                 .isPresent()) {
             if (config.postponeDeviceProfileStorage()) {
+                OathDeviceSettings oathDeviceSettings = oathRegistrationHelper
+                        .getDeviceProfileFromSharedState(context);
+                if (oathDeviceSettings == null) {
+                    logger.error("No device profile found on shared state");
+                    return buildAction(FAILURE_OUTCOME_ID, context);
+                }
+
                 logger.debug("Postpone storing device data.");
-                return buildAction(SUCCESS_OUTCOME_ID, context);
+                List<String> recoveryCodes = oathRegistrationHelper
+                        .generateOrGetRecoveryCodes(oathDeviceSettings, config.generateRecoveryCodes());
+                if (CollectionUtils.isNotEmpty(recoveryCodes)) {
+                    try {
+                        oathRegistrationHelper.updateSharedState(context.getStateFor(this), oathDeviceSettings,
+                                config.generateRecoveryCodes());
+                    } catch (IOException e) {
+                        throw new NodeProcessException(e);
+                    }
+                    logger.debug("Completed OATH registration. Sending recovery codes.");
+                    return buildActionWithRecoveryCodes(context, oathDeviceSettings.getDeviceName(), recoveryCodes);
+                } else {
+                    logger.debug("Completed OATH registration.");
+                    return buildAction(SUCCESS_OUTCOME_ID, context);
+                }
             } else {
                 OathDeviceSettings oathDeviceSettings = oathRegistrationHelper
                         .getDeviceProfileFromSharedState(context);

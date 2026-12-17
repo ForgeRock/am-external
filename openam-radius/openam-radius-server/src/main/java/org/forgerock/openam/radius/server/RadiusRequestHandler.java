@@ -12,7 +12,7 @@
  * information: "Portions copyright [year] [name of copyright owner]".
  *
  * Copyrighted 2015 Intellectual Reserve, Inc (IRI)
- * Portions copyright 2015-2025 Ping Identity Corporation.
+ * Portions copyright 2015-2026 Ping Identity Corporation.
  */
 package org.forgerock.openam.radius.server;
 
@@ -80,6 +80,11 @@ public class RadiusRequestHandler implements Runnable {
     private final MessageAuthenticatorCalculator messageAuthenticatorCalculator;
 
     /**
+     * Feature gating whether the declared packet length field bounds attribute parsing (OPENAM-29410).
+     */
+    private final boolean enforceDeclaredPacketLength;
+
+    /**
      * Constructs a request handler.
      *
      * @param accessRequestHandlerFactory - a factory object that will construct access request handlers used to handle
@@ -88,14 +93,17 @@ public class RadiusRequestHandler implements Runnable {
      * @param buffer an {@code ByteBuffer} containing the bytes received by a radius handler.
      * @param eventBus used to notify interested parties of events occurring during the processing of radius requests.
      * @param messageAuthenticatorCalculator used to calculate the Message-Authenticator attribute value.
+     * @param enforceDeclaredPacketLength whether the declared packet length field bounds attribute parsing.
      */
     public RadiusRequestHandler(AccessRequestHandlerFactory accessRequestHandlerFactory,
             final RadiusRequestContext reqCtx, final ByteBuffer buffer,
-            final EventBus eventBus, MessageAuthenticatorCalculator messageAuthenticatorCalculator) {
+            final EventBus eventBus, MessageAuthenticatorCalculator messageAuthenticatorCalculator,
+            boolean enforceDeclaredPacketLength) {
         LOG.debug("Entering RadiusRequestHandler.RadiusRequestHandler()");
         this.requestContext = reqCtx;
         this.buffer = buffer;
         this.eventBus = eventBus;
+        this.enforceDeclaredPacketLength = enforceDeclaredPacketLength;
         this.accessRequestHandlerFactory = accessRequestHandlerFactory;
         this.messageAuthenticatorCalculator = messageAuthenticatorCalculator;
         LOG.debug("Leaving RadiusRequestHandler.RadiusRequestHandler()");
@@ -249,7 +257,18 @@ public class RadiusRequestHandler implements Runnable {
         Packet requestPacket = null;
 
         try {
-            requestPacket = PacketFactory.toPacket(buffer2);
+            if (enforceDeclaredPacketLength) {
+                // Validate and discard packets with inconsistent declared lengths. See OPENAM-29410.
+                requestPacket = PacketFactory.toPacket(buffer2, true);
+                if (requestPacket == null) {
+                    LOG.warn("Dropping packet from RADIUS client '" + getClientName()
+                            + "' which could not be parsed (malformed declared length or unsupported packet type).");
+                    return null;
+                }
+            } else {
+                // Preserve legacy datagram parsing.
+                requestPacket = PacketFactory.toPacket(buffer2);
+            }
 
             // log packet if client handlerConfig indicates
             if (requestContext.getClientConfig().isLogPackets()) {

@@ -11,7 +11,7 @@
  * Header, with the fields enclosed by brackets [] replaced by your own identifying
  * information: "Portions copyright [year] [name of copyright owner]".
  *
- * Copyright 2015-2025 Ping Identity Corporation.
+ * Copyright 2015-2026 Ping Identity Corporation.
  */
 package org.forgerock.am.saml2.impl;
 
@@ -24,8 +24,13 @@ import static org.forgerock.am.saml2.impl.Saml2ClientConstants.ERROR_MESSAGE_PAR
 import static org.forgerock.am.saml2.impl.Saml2ClientConstants.ERROR_PARAM_KEY;
 import static org.forgerock.am.saml2.impl.Saml2ClientConstants.RESPONSE_KEY;
 import static org.forgerock.http.util.Uris.urlEncodeQueryParameterNameOrValue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import java.net.MalformedURLException;
 import java.net.URISyntaxException;
@@ -37,14 +42,28 @@ import java.util.Optional;
 
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 
 import org.apache.http.NameValuePair;
 import org.apache.http.client.utils.URLEncodedUtils;
 import org.forgerock.util.encode.Base64url;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.MockedStatic;
 
+import com.sun.identity.federation.common.FSUtils;
+import com.sun.identity.plugin.monitoring.MonitorManager;
+import com.sun.identity.saml.common.SAMLUtils;
+import com.sun.identity.saml2.assertion.Assertion;
+import com.sun.identity.saml2.assertion.Subject;
 import com.sun.identity.saml2.common.SAML2Constants;
+import com.sun.identity.saml2.common.SAML2FailoverUtils;
+import com.sun.identity.saml2.common.SAML2Utils;
+import com.sun.identity.saml2.meta.SAML2MetaManager;
+import com.sun.identity.saml2.meta.SAML2MetaUtils;
+import com.sun.identity.saml2.profile.ResponseInfo;
+import com.sun.identity.saml2.profile.SPACSUtils;
 
 public class Saml2ProxyTest {
 
@@ -280,6 +299,83 @@ public class Saml2ProxyTest {
         params.stream().forEach(param -> assertThat(param.getValue()).isEqualTo(expectedParams.get(param.getName())));
         assertThat(result.getPath()).isNullOrEmpty();
         assertThat(result.getRef()).isNullOrEmpty();
+    }
+
+    @Test
+    void shouldApplyOneTimeUseProtectionForPaosBinding() throws Exception {
+        // Given
+        try (MockedStatic<SAMLUtils> samlUtilsMock = mockStatic(SAMLUtils.class);
+             MockedStatic<FSUtils> fsUtilsMock = mockStatic(FSUtils.class);
+             MockedStatic<SAML2MetaUtils> saml2MetaUtilsMock = mockStatic(SAML2MetaUtils.class);
+             MockedStatic<SAML2Utils> saml2UtilsMock = mockStatic(SAML2Utils.class);
+             MockedStatic<SPACSUtils> spacsUtilsMock = mockStatic(SPACSUtils.class);
+             MockedStatic<SAML2FailoverUtils> saml2FailoverUtilsMock = mockStatic(SAML2FailoverUtils.class);
+             MockedStatic<MonitorManager> monitorManagerMock = mockStatic(MonitorManager.class)) {
+
+            String spEntityId = "testSpEntityId";
+            String metaAlias = "testMetaAlias";
+            String realm = "testRealm";
+            String relayStateUrl = "https://sp.example.com/relay";
+
+            HttpServletRequest mockRequest = mock(HttpServletRequest.class);
+            given(mockRequest.getRequestURL()).willReturn(new StringBuffer(
+                    "https://sp.example.com/openam/Consumer/metaAlias/testMetaAlias"));
+            given(mockRequest.getCookies()).willReturn(validCookies);
+            HttpServletResponse mockResponse = mock(HttpServletResponse.class);
+
+            SAML2MetaManager metaManager = mock(SAML2MetaManager.class);
+            when(metaManager.getEntityByMetaAlias(any())).thenReturn(spEntityId);
+            saml2UtilsMock.when(SAML2Utils::getSAML2MetaManager).thenReturn(metaManager);
+
+            saml2MetaUtilsMock.when(() -> SAML2MetaUtils.getMetaAliasByUri(anyString())).thenReturn(metaAlias);
+            saml2MetaUtilsMock.when(() -> SAML2MetaUtils.getRealmByMetaAlias(metaAlias)).thenReturn(realm);
+
+            ResponseInfo responseInfo = mock(ResponseInfo.class);
+            given(responseInfo.getProfileBinding()).willReturn(SAML2Constants.PAOS);
+            given(responseInfo.getRelayState()).willReturn(null);
+            spacsUtilsMock.when(() -> SPACSUtils.getResponse(any(), any(), any(), any(), any()))
+                    .thenReturn(responseInfo);
+
+            Map smap = mockSamlMap("idpEntityId");
+            Assertion assertion = (Assertion) smap.get(SAML2Constants.POST_ASSERTION);
+            when(assertion.getID()).thenReturn("testEcpAssertionId");
+
+            saml2UtilsMock.when(() -> SAML2Utils.verifyResponse(mockRequest, mockResponse,
+                            responseInfo.getResponse(), realm, spEntityId, responseInfo.getProfileBinding()))
+                    .thenReturn(smap);
+
+            spacsUtilsMock.when(() -> SPACSUtils.getRelayState(any(), any(), any(), any()))
+                    .thenReturn(relayStateUrl);
+            spacsUtilsMock.when(() -> SPACSUtils.getAttributeValueFromSPSSOConfig(any(), any(), any(), any()))
+                    .thenReturn(null);
+
+            // When
+            Saml2Proxy.processSamlResponse(mockRequest, mockResponse);
+
+            // Then — PAOS responses get the same one-time-use replay protection as POST
+            saml2FailoverUtilsMock.verify(() -> SAML2FailoverUtils.saveSAML2TokenWithoutSecondaryKey(
+                    "testEcpAssertionId", SAML2Constants.ONETIME, 123L));
+
+            ArgumentCaptor<String> urlCaptor = ArgumentCaptor.forClass(String.class);
+            verify(mockResponse).sendRedirect(urlCaptor.capture());
+            assertThat(urlCaptor.getValue()).startsWith(COOKIE_LOCATION).contains(RESPONSE_KEY + "=");
+        }
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static Map mockSamlMap(String idpEntityId) {
+        Subject subject = mock(Subject.class);
+        Assertion assertion = mock(Assertion.class);
+        var issuer = mock(com.sun.identity.saml2.assertion.Issuer.class);
+        when(assertion.getIssuer()).thenReturn(issuer);
+        when(issuer.getValue()).thenReturn(idpEntityId);
+
+        Map smap = new java.util.HashMap();
+        smap.put(SAML2Constants.AUTHN_REQUEST, null);
+        smap.put(SAML2Constants.SUBJECT, subject);
+        smap.put(SAML2Constants.POST_ASSERTION, assertion);
+        smap.put(SAML2Constants.NOTONORAFTER, 123456L);
+        return smap;
     }
 
 }

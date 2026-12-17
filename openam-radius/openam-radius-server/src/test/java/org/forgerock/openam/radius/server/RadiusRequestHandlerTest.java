@@ -12,7 +12,7 @@
  * information: "Portions copyright [year] [name of copyright owner]".
  *
  * Copyrighted 2015 Intellectual Reserve, Inc (IRI)
- * Portions copyright 2015-2025 Ping Identity Corporation.
+ * Portions copyright 2015-2026 Ping Identity Corporation.
  */
 package org.forgerock.openam.radius.server;
 
@@ -30,6 +30,7 @@ import java.util.Optional;
 import org.forgerock.openam.radius.common.AccessAccept;
 import org.forgerock.openam.radius.common.AccessReject;
 import org.forgerock.openam.radius.common.Packet;
+import org.forgerock.openam.radius.common.UserNameAttribute;
 import org.forgerock.openam.radius.common.Utils;
 import org.forgerock.openam.radius.server.config.ClientConfig;
 import org.forgerock.openam.radius.server.spi.AccessRequestHandler;
@@ -40,6 +41,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -69,6 +71,15 @@ public class RadiusRequestHandlerTest {
             + "98 f4 22 7a 01 06 6e 65 6d 6f 02 12 0d be 70 8d 93 d4 13 ce 31 96 e4 3f 78 2a 0a ee 04 06 c0 a8 "
             + "01 10 05 06 00 00 00 03";
 
+    /**
+     * The {@link #res} packet (declared length 0x38 = 56 octets) with a trailing User-Name attribute of "hack"
+     * appended beyond the declared length, outside the span covered by the packet's integrity checks.
+     */
+    private final String resWithTrailingAttribute = res + " 01 06 68 61 63 6b";
+
+    private final boolean enforcementDisabled = false;
+    private final boolean enforcementEnabled = true;
+
     @BeforeEach
     void setUp() {
         given(reqCtx.getClientConfig()).willReturn(mock(ClientConfig.class));
@@ -87,7 +98,7 @@ public class RadiusRequestHandlerTest {
         when(accessRequestHandlerFactory.getAccessRequestHandler(reqCtx)).thenReturn(new AcceptAllHandler());
         final ByteBuffer bfr = Utils.toBuffer(res);
         RadiusRequestHandler handler = new RadiusRequestHandler(accessRequestHandlerFactory, reqCtx, bfr, eventBus,
-                calculator);
+                calculator, enforcementDisabled);
 
         // When
         handler.run();
@@ -109,7 +120,7 @@ public class RadiusRequestHandlerTest {
         when(accessRequestHandlerFactory.getAccessRequestHandler(reqCtx)).thenReturn(new RejectAllHandler());
         final ByteBuffer bfr = Utils.toBuffer(res);
         RadiusRequestHandler handler = new RadiusRequestHandler(accessRequestHandlerFactory, reqCtx, bfr, eventBus,
-                calculator);
+                calculator, enforcementDisabled);
 
         // When
         handler.run();
@@ -131,7 +142,7 @@ public class RadiusRequestHandlerTest {
         final ByteBuffer bfr = Utils.toBuffer(res);
         when(accessRequestHandlerFactory.getAccessRequestHandler(reqCtx)).thenReturn(new CatastrophicHandler());
         RadiusRequestHandler handler = new RadiusRequestHandler(accessRequestHandlerFactory, reqCtx, bfr, eventBus,
-                calculator);
+                calculator, enforcementDisabled);
 
         // When
         handler.run();
@@ -155,7 +166,7 @@ public class RadiusRequestHandlerTest {
                 .willReturn(Optional.of(Utils.toBuffer(messageAuthenticatorValue)));
         given(accessRequestHandlerFactory.getAccessRequestHandler(reqCtx)).willReturn(mock(AccessRequestHandler.class));
         RadiusRequestHandler handler = new RadiusRequestHandler(accessRequestHandlerFactory, reqCtx, bfr, eventBus,
-                calculator);
+                calculator, enforcementDisabled);
 
         // When
         handler.run();
@@ -173,7 +184,7 @@ public class RadiusRequestHandlerTest {
         given(reqCtx.getClientConfig().isMessageAuthenticatorRequired()).willReturn(true);
         given(calculator.computeFromPayloadIfPresent(bfr, clientSecret)).willReturn(Optional.empty());
         RadiusRequestHandler handler = new RadiusRequestHandler(accessRequestHandlerFactory, reqCtx, bfr, eventBus,
-                calculator);
+                calculator, enforcementDisabled);
 
         // When
         handler.run();
@@ -191,7 +202,7 @@ public class RadiusRequestHandlerTest {
         given(reqCtx.getClientConfig().isMessageAuthenticatorRequired()).willReturn(true);
         ByteBuffer bfr = Utils.toBuffer(radiusPacket);
         RadiusRequestHandler handler = new RadiusRequestHandler(accessRequestHandlerFactory, reqCtx, bfr, eventBus,
-                calculator);
+                calculator, enforcementDisabled);
 
         // When
         handler.run();
@@ -208,7 +219,7 @@ public class RadiusRequestHandlerTest {
         ByteBuffer bfr = null;
         given(reqCtx.getClientConfig().isMessageAuthenticatorRequired()).willReturn(true);
         RadiusRequestHandler handler = new RadiusRequestHandler(accessRequestHandlerFactory, reqCtx, bfr, eventBus,
-                calculator);
+                calculator, enforcementDisabled);
 
         // When
         handler.run();
@@ -216,6 +227,77 @@ public class RadiusRequestHandlerTest {
         // Then
         assertThat(loggerExtension.getWarnings(ILoggingEvent::getMessage))
                 .containsOnlyOnce("Unable to parse packet received from RADIUS client 'null'. Dropping.");
+    }
+
+    /**
+     * With OPENAM-29410 enforcement enabled, attributes appended beyond the declared packet length — outside the
+     * span covered by the packet's integrity checks — must be ignored, so the authenticated User-Name value
+     * reaches the access request handler.
+     */
+    @Test
+    void runShouldIgnoreAttributesBeyondDeclaredLengthWhenEnforcementEnabled() throws RadiusProcessingException {
+        // Given
+        AccessRequestHandler accessRequestHandler = mock(AccessRequestHandler.class);
+        given(accessRequestHandlerFactory.getAccessRequestHandler(reqCtx)).willReturn(accessRequestHandler);
+        final ByteBuffer bfr = Utils.toBuffer(resWithTrailingAttribute);
+        RadiusRequestHandler handler = new RadiusRequestHandler(accessRequestHandlerFactory, reqCtx, bfr, eventBus,
+                calculator, enforcementEnabled);
+
+        // When
+        handler.run();
+
+        // Then
+        ArgumentCaptor<RadiusRequest> requestCaptor = ArgumentCaptor.forClass(RadiusRequest.class);
+        verify(accessRequestHandler).handle(requestCaptor.capture(), isA(RadiusResponse.class), isA(
+                RadiusRequestContext.class));
+        UserNameAttribute userName = (UserNameAttribute) requestCaptor.getValue()
+                .getAttribute(UserNameAttribute.class);
+        assertThat(userName.getName()).isEqualTo("nemo");
+    }
+
+    /**
+     * With OPENAM-29410 enforcement disabled, the unauthenticated attribute appended beyond the declared packet
+     * length is still parsed and, being last-wins, overrides the authenticated User-Name.
+     */
+    @Test
+    void runShouldPreserveLegacyParsingWhenEnforcementDisabled() throws RadiusProcessingException {
+        // Given
+        AccessRequestHandler accessRequestHandler = mock(AccessRequestHandler.class);
+        given(accessRequestHandlerFactory.getAccessRequestHandler(reqCtx)).willReturn(accessRequestHandler);
+        final ByteBuffer bfr = Utils.toBuffer(resWithTrailingAttribute);
+        RadiusRequestHandler handler = new RadiusRequestHandler(accessRequestHandlerFactory, reqCtx, bfr, eventBus,
+                calculator, enforcementDisabled);
+
+        // When
+        handler.run();
+
+        // Then
+        ArgumentCaptor<RadiusRequest> requestCaptor = ArgumentCaptor.forClass(RadiusRequest.class);
+        verify(accessRequestHandler).handle(requestCaptor.capture(), isA(RadiusResponse.class), isA(
+                RadiusRequestContext.class));
+        UserNameAttribute userName = (UserNameAttribute) requestCaptor.getValue()
+                .getAttribute(UserNameAttribute.class);
+        assertThat(userName.getName()).isEqualTo("hack");
+    }
+
+    /**
+     * With OPENAM-29410 enforcement enabled, a packet whose declared length exceeds the received octets must be
+     * silently discarded per RFC 2865 section 3, rather than parsed to the received end. The RES packet truncated
+     * by removing its final attribute's octets, leaving declared 0x38 = 56 octets but only 50 received.
+     */
+    @Test
+    void runShouldDropPacketWithOverDeclaredLengthWhenEnforcementEnabled() throws RadiusProcessingException {
+        // Given
+        final String truncated = res.substring(0, res.length() - " 05 06 00 00 00 03".length());
+        final ByteBuffer bfr = Utils.toBuffer(truncated);
+        RadiusRequestHandler handler = new RadiusRequestHandler(accessRequestHandlerFactory, reqCtx, bfr, eventBus,
+                calculator, enforcementEnabled);
+
+        // When
+        handler.run();
+
+        // Then
+        verify(reqCtx, never()).send(isA(Packet.class));
     }
 
 }

@@ -11,7 +11,7 @@
  * Header, with the fields enclosed by brackets [] replaced by your own identifying
  * information: "Portions copyright [year] [name of copyright owner]".
  *
- * Copyright 2019-2025 Ping Identity Corporation.
+ * Copyright 2019-2026 Ping Identity Corporation.
  */
 package org.forgerock.openam.auth.nodes;
 
@@ -24,6 +24,7 @@ import static org.forgerock.json.JsonValue.object;
 import static org.forgerock.json.resource.ResourceException.BAD_REQUEST;
 import static org.forgerock.json.resource.ResourceException.newResourceException;
 import static org.forgerock.json.resource.ResourceResponse.FIELD_CONTENT_ID;
+import static org.forgerock.openam.auth.node.api.SharedStateConstants.USERNAME;
 import static org.forgerock.openam.auth.nodes.AcceptTermsAndConditionsNode.ACCEPT_DATE;
 import static org.forgerock.openam.auth.nodes.AcceptTermsAndConditionsNode.TERMS_ACCEPTED;
 import static org.forgerock.openam.auth.nodes.AcceptTermsAndConditionsNode.TERMS_VERSION;
@@ -32,12 +33,15 @@ import static org.forgerock.openam.integration.idm.IdmIntegrationService.OBJECT_
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.Arrays;
 import java.util.Map;
 import java.util.Optional;
 
+import org.forgerock.am.identity.application.ReservedUsernameValidator;
 import org.forgerock.json.JsonPatch;
 import org.forgerock.json.JsonPointer;
 import org.forgerock.json.JsonValue;
@@ -65,6 +69,9 @@ public class CreateObjectNodeTest {
     @Mock
     private IdmIntegrationService idmIntegrationService;
 
+    @Mock
+    private ReservedUsernameValidator reservedUsernameValidator;
+
     @Captor
     private ArgumentCaptor<JsonValue> termsCaptor;
 
@@ -82,17 +89,25 @@ public class CreateObjectNodeTest {
         when(config.identityResource()).thenReturn("managed/user");
         when(idmIntegrationService.getSchema(any(), any(), any())).thenReturn(schema);
 
-        node = new CreateObjectNode(config, realm, idmIntegrationService);
+        node = new CreateObjectNode(config, realm, idmIntegrationService, reservedUsernameValidator);
 
-        context = new TreeContext(TreeContext.DEFAULT_IDM_IDENTITY_RESOURCE, retrieveSharedState(), json(object()),
+        JsonValue sharedState = retrieveSharedState();
+        context = new TreeContext(TreeContext.DEFAULT_IDM_IDENTITY_RESOURCE, sharedState, json(object()),
                 new ExternalRequestContext.Builder().build(), emptyList(), Optional.empty());
     }
 
     @Test
     void shouldReturnPropertiesAsInputStates() {
         assertThat(Arrays.stream(node.getInputs())
-                .filter(input -> !input.name.equals(TERMS_ACCEPTED))
+                .filter(input -> !input.name.equals(TERMS_ACCEPTED) && !input.name.equals(USERNAME))
                 .allMatch(input -> schema.get(convertAttributeNameToSchemaPointer(input.name)) != null))
+                .isTrue();
+    }
+
+    @Test
+    void shouldReturnUsernameAsInputState() {
+        assertThat(Arrays.stream(node.getInputs())
+                .anyMatch(input -> input.name.equals(USERNAME)))
                 .isTrue();
     }
 
@@ -109,6 +124,43 @@ public class CreateObjectNodeTest {
                 .thenReturn(json(object(field(FIELD_CONTENT_ID, "1"))));
         assertThat(node.process(context).outcome).isEqualTo(CreateObjectNode.CreateObjectOutcome.CREATED.toString());
         assertThat(JsonPatch.diff(newObjectCaptor.getValue(), expectedValue).asList()).isEmpty();
+    }
+
+    @Test
+    void shouldReturnFailureAndNotCreateIfUsernameIsReserved() throws Exception {
+        // given
+        context.sharedState.put(USERNAME, "amadmin");
+        when(reservedUsernameValidator.isReservedUsername("amadmin")).thenReturn(true);
+
+        // when & then
+        assertThat(node.process(context).outcome)
+                .isEqualTo(CreateObjectNode.CreateObjectOutcome.FAILURE.toString());
+        verify(idmIntegrationService, never()).createObject(any(), any(), any(), any());
+        verify(reservedUsernameValidator).isReservedUsername("amadmin");
+    }
+
+    @Test
+    void shouldCreateObjectIfUsernameIsNotReserved() throws Exception {
+        // given
+        when(reservedUsernameValidator.isReservedUsername("test")).thenReturn(false);
+        when(idmIntegrationService.createObject(any(), any(), any(), any()))
+                .thenReturn(json(object(field(FIELD_CONTENT_ID, "1"))));
+
+        // when & then
+        assertThat(node.process(context).outcome).isEqualTo(CreateObjectNode.CreateObjectOutcome.CREATED.toString());
+        verify(reservedUsernameValidator).isReservedUsername("test");
+    }
+
+    @Test
+    void shouldCreateObjectIfNoUsernameInSharedState() throws Exception {
+        // given
+        context.sharedState.remove(USERNAME);
+        when(idmIntegrationService.createObject(any(), any(), any(), any()))
+                .thenReturn(json(object(field(FIELD_CONTENT_ID, "1"))));
+
+        // when & then
+        assertThat(node.process(context).outcome).isEqualTo(CreateObjectNode.CreateObjectOutcome.CREATED.toString());
+        verify(reservedUsernameValidator, never()).isReservedUsername(any());
     }
 
     @Test
@@ -162,6 +214,7 @@ public class CreateObjectNodeTest {
 
     private JsonValue retrieveSharedState() {
         return json(object(
+                field(USERNAME, "test"),
                 field(OBJECT_ATTRIBUTES, object(
                         field("userName", "test"),
                         field("sn", "foo"),
@@ -170,6 +223,5 @@ public class CreateObjectNodeTest {
                         field("preferences", object(
                                 field("updates", true)
                         ))))));
-
     }
 }

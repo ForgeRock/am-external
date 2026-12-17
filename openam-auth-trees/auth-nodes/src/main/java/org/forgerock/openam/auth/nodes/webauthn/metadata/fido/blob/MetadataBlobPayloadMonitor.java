@@ -11,7 +11,7 @@
  * Header, with the fields enclosed by brackets [] replaced by your own identifying
  * information: "Portions copyright [year] [name of copyright owner]".
  *
- * Copyright 2024-2025 Ping Identity Corporation.
+ * Copyright 2024-2026 Ping Identity Corporation.
  */
 package org.forgerock.openam.auth.nodes.webauthn.metadata.fido.blob;
 
@@ -37,12 +37,28 @@ import org.forgerock.openam.utils.Time;
  */
 public class MetadataBlobPayloadMonitor {
 
+    /**
+     * Strategy for registering a {@link WatchKey} on a directory. Extracted to allow injection
+     * in tests without relying on the real file system's {@link WatchService}.
+     */
+    @FunctionalInterface
+    interface WatchRegistrar {
+        /**
+         * Registers the given directory for file-system event monitoring.
+         * @param directory the directory to watch
+         * @return the resulting {@link WatchKey}
+         * @throws IOException if registration fails
+         */
+        WatchKey register(Path directory) throws IOException;
+    }
+
     private final Instant nextUpdate;
     private boolean isExpired = false;
     private WatchKey watchKey;
     private Path watchedContext;
     private Instant expiryTime;
     private final String mdsBlobEndpoint;
+    private final WatchRegistrar watchRegistrar;
     private static WatchService watchService;
 
     /**
@@ -52,8 +68,23 @@ public class MetadataBlobPayloadMonitor {
      * @throws MetadataException if an error occurs
      */
     public MetadataBlobPayloadMonitor(Instant nextUpdate, String mdsBlobEndpoint) throws MetadataException {
+        this(nextUpdate, mdsBlobEndpoint,
+                dir -> dir.register(getWatchService(), ENTRY_CREATE, ENTRY_DELETE, ENTRY_MODIFY, OVERFLOW));
+    }
+
+    /**
+     * Constructor for testing — accepts a custom {@link WatchRegistrar} so that file-system
+     * watch behaviour can be fully controlled without touching the real {@link WatchService}.
+     * @param nextUpdate the next update time specified in the metadata blob payload
+     * @param mdsBlobEndpoint the blob endpoint that the payload was retrieved from
+     * @param watchRegistrar strategy used to register the directory watch
+     * @throws MetadataException if an error occurs
+     */
+    MetadataBlobPayloadMonitor(Instant nextUpdate, String mdsBlobEndpoint,
+            WatchRegistrar watchRegistrar) throws MetadataException {
         this.nextUpdate = nextUpdate;
         this.mdsBlobEndpoint = mdsBlobEndpoint;
+        this.watchRegistrar = watchRegistrar;
         reset();
     }
 
@@ -71,8 +102,7 @@ public class MetadataBlobPayloadMonitor {
             try {
                 Path fullPath = new File(mdsBlobEndpoint).toPath().toAbsolutePath();
                 watchedContext = fullPath.getFileName();
-                watchKey = fullPath.getParent().register(getWatchService(), ENTRY_CREATE, ENTRY_DELETE,
-                        ENTRY_MODIFY, OVERFLOW);
+                watchKey = watchRegistrar.register(fullPath.getParent());
             } catch (IOException e) {
                 throw new MetadataException("Failed to register listener", e);
             }

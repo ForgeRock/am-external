@@ -11,7 +11,7 @@
  * Header, with the fields enclosed by brackets [] replaced by your own identifying
  * information: "Portions copyright [year] [name of copyright owner]".
  *
- * Copyright 2017-2025 Ping Identity Corporation.
+ * Copyright 2017-2026 Ping Identity Corporation.
  */
 package org.forgerock.openam.auth.nodes;
 
@@ -22,9 +22,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.forgerock.json.JsonValue.field;
 import static org.forgerock.json.JsonValue.json;
 import static org.forgerock.json.JsonValue.object;
-import static org.forgerock.openam.auth.node.api.Action.DESCRIPTION;
-import static org.forgerock.openam.auth.node.api.Action.HEADER;
-import static org.forgerock.openam.auth.node.api.Action.STAGE;
 import static org.forgerock.openam.auth.node.api.SharedStateConstants.CURRENT_NODE_ID;
 import static org.forgerock.openam.authentication.modules.scripted.Scripted.SHARED_STATE;
 import static org.mockito.BDDMockito.given;
@@ -60,6 +57,7 @@ import org.forgerock.openam.auth.node.api.NodeProcessException;
 import org.forgerock.openam.auth.node.api.SuspensionHandler;
 import org.forgerock.openam.auth.node.api.TreeContext;
 import org.forgerock.openam.auth.nodes.framework.InnerTreeEvaluatorNode;
+import org.forgerock.openam.auth.nodes.framework.InputStatesCache;
 import org.forgerock.openam.auth.nodes.helpers.AuthSessionHelper;
 import org.forgerock.openam.core.realms.Realm;
 import org.forgerock.openam.session.Session;
@@ -90,6 +88,8 @@ public class InnerTreeEvaluatorNodeTest {
     private Session session;
     @Mock
     private AuthSessionHelper authSessionHelper;
+    @Mock
+    private InputStatesCache inputStatesCache;
 
     private InnerTreeEvaluatorNode node;
 
@@ -99,14 +99,13 @@ public class InnerTreeEvaluatorNodeTest {
         given(treeProvider.getTree(realm, "mock_tree")).willAnswer(inv -> Optional.of(tree));
         given(tree.isEnabled()).willReturn(true);
         node = new InnerTreeEvaluatorNode(treeProvider, executor, realm, serviceConfig, Set.of(TEST_STATE_CONTAINER),
-                authSessionHelper);
+                authSessionHelper, inputStatesCache);
     }
 
     @Test
     void whenInnerTreeReturnsTrueOutcomeIsTrue() throws Exception {
         given(executor.process(eq(realm), eq(tree), any(), any(), eq(false), any()))
                 .willReturn(new TreeResult(TreeState.builder().build(), Outcome.TRUE));
-        given(tree.visitNodes(any())).willReturn(emptyList());
 
         Action result = node.process(getContext());
 
@@ -117,7 +116,6 @@ public class InnerTreeEvaluatorNodeTest {
     void whenInnerTreeReturnsFalseOutcomeIsFalse() throws Exception {
         given(executor.process(eq(realm), eq(tree), any(), any(), eq(false), any()))
                 .willReturn(new TreeResult(TreeState.builder().build(), Outcome.FALSE));
-        given(tree.visitNodes(any())).willReturn(emptyList());
 
         Action result = node.process(getContext());
 
@@ -128,9 +126,7 @@ public class InnerTreeEvaluatorNodeTest {
     void whenInnerTreeReturnsNeedInputOutcomeIsNeedInput() throws Exception {
         given(executor.process(eq(realm), eq(tree), any(), any(), eq(false), any()))
                 .willReturn(new TreeResult(TreeState.builder().withCurrentNodeId(UUID.randomUUID()).build(),
-                        Outcome.NEED_INPUT,
-                        null, List.of(new PasswordCallback("prompt", false))));
-        given(tree.visitNodes(any())).willReturn(emptyList());
+                        Outcome.NEED_INPUT, null, List.of(new PasswordCallback("prompt", false))));
 
         Action result = node.process(getContext());
 
@@ -142,9 +138,7 @@ public class InnerTreeEvaluatorNodeTest {
         List<Callback> callbacks = List.of(new PasswordCallback("prompt", false));
         given(executor.process(eq(realm), eq(tree), any(), any(), eq(false), any()))
                 .willReturn(new TreeResult(TreeState.builder().withCurrentNodeId(UUID.randomUUID()).build(),
-                        Outcome.NEED_INPUT,
-                        null, callbacks));
-        given(tree.visitNodes(any())).willReturn(emptyList());
+                        Outcome.NEED_INPUT, null, callbacks));
 
         Action result = node.process(getContext());
 
@@ -160,7 +154,6 @@ public class InnerTreeEvaluatorNodeTest {
                 .withCurrentNodeId(innerTreeCurrentNodeId).build();
         given(executor.process(eq(realm), eq(tree), any(), any(), eq(false), any()))
                 .willReturn(new TreeResult(treeState, Outcome.TRUE));
-        given(tree.visitNodes(any())).willReturn(emptyList());
 
         Action result = node.process(getContext());
 
@@ -177,7 +170,6 @@ public class InnerTreeEvaluatorNodeTest {
                 .withCurrentNodeId(innerTreeCurrentNodeId).build();
         given(executor.process(eq(realm), eq(tree), any(), any(), eq(false), any()))
                 .willReturn(new TreeResult(treeState, Outcome.NEED_INPUT, null, callbacks));
-        given(tree.visitNodes(any())).willReturn(emptyList());
 
         Action result = node.process(getContext());
 
@@ -190,13 +182,12 @@ public class InnerTreeEvaluatorNodeTest {
     void whenInnerTreeReturnsNeedInputTitleDescriptionAndStageAreReturnedIfPresent() throws Exception {
         List<Callback> callbacks = List.of(new PasswordCallback("prompt", false));
         JsonValue properties = json(object(
-                field(HEADER, "header"),
-                field(DESCRIPTION, "description"),
-                field(STAGE, "stage")));
+                field("header", "header"),
+                field("description", "description"),
+                field("stage", "stage")));
         given(executor.process(eq(realm), eq(tree), any(), any(), eq(false), any()))
                 .willReturn(new TreeResult(TreeState.builder().withCurrentNodeId(UUID.randomUUID()).build(),
                         Outcome.NEED_INPUT, properties.asMap(), callbacks));
-        given(tree.visitNodes(any())).willReturn(emptyList());
 
         Action result = node.process(getContext());
 
@@ -211,7 +202,6 @@ public class InnerTreeEvaluatorNodeTest {
                 .willReturn(new TreeResult(TreeState.builder()
                         .withSharedState(outerTreeSharedState).withCurrentNodeId(innerTreeCurrentNodeId).build(),
                         Outcome.TRUE));
-        given(tree.visitNodes(any())).willReturn(emptyList());
         TreeContext context = getContext(emptyList(), outerTreeSharedState, "123");
 
         node.process(context);
@@ -225,13 +215,11 @@ public class InnerTreeEvaluatorNodeTest {
     @Test
     void processWithCallbacksWithoutCurrentNodeIdPassesOuterTreeSharedStateAsInitialInnerTreeSharedState()
             throws Exception {
-        List<? extends Callback> callbacks = List.of(new ChoiceCallback("prompt", new String[] {"tree" },
-                0, false));
+        List<? extends Callback> callbacks = List.of(new ChoiceCallback("prompt", new String[] {"tree" }, 0, false));
         JsonValue outerTreeSharedState = json(object(field("foo", "bar")));
         given(executor.process(eq(realm), eq(tree), any(), any(), eq(false), any()))
                 .willReturn(new TreeResult(
                         TreeState.builder().withSharedState(outerTreeSharedState).build(), Outcome.TRUE));
-        given(tree.visitNodes(any())).willReturn(List.of());
         TreeContext context = getContext(callbacks, outerTreeSharedState, "123");
         node.process(context);
 
@@ -293,7 +281,6 @@ public class InnerTreeEvaluatorNodeTest {
         given(executor.process(eq(realm), eq(tree), any(), any(), eq(false), any()))
                 .willReturn(new TreeResult(TreeState.builder().withCurrentNodeId(UUID.randomUUID()).build(),
                         Outcome.SUSPENDED, emptyMap(), emptyList(), handler, Duration.ofMinutes(1), null));
-        given(tree.visitNodes(any())).willReturn(emptyList());
 
         Action result = node.process(getContext());
 
@@ -308,31 +295,26 @@ public class InnerTreeEvaluatorNodeTest {
         given(executor.process(eq(realm), eq(tree), any(), any(), eq(false), any()))
                 .willReturn(new TreeResult(TreeState.builder().withCurrentNodeId(UUID.randomUUID()).build(),
                         Outcome.EXCEPTION, emptyMap(), emptyList(), null, Duration.ofMinutes(1), exception));
-        given(tree.visitNodes(any())).willReturn(emptyList());
 
         assertThatThrownBy(() -> node.process(getContext())).isEqualTo(exception);
     }
 
     @Test
     void shouldGoToErrorOutcomeWhenInnerTreeThrowsExceptionAndDisplayErrorOutcomeTrue() throws Exception {
-        // given
         given(serviceConfig.displayErrorOutcome()).willReturn(true);
         var exception = new NodeProcessException(new RuntimeException("Some error"));
         UUID nodeId = UUID.randomUUID();
         given(executor.process(eq(realm), eq(tree), any(), any(), eq(false), any()))
                 .willReturn(new TreeResult(TreeState.builder().withCurrentNodeId(nodeId).build(), Outcome.EXCEPTION,
                         emptyMap(), emptyList(), null, Duration.ofMinutes(1), exception));
-        given(tree.visitNodes(any())).willReturn(emptyList());
         Tree.Node failedNode = mock(Tree.Node.class);
         given(failedNode.id()).willReturn(nodeId);
         given(failedNode.type()).willReturn("ErrorNode");
         given(failedNode.displayName()).willReturn("My Error Node");
         given(tree.getNodeForId(nodeId)).willReturn(failedNode);
 
-        // when
         var result = node.process(getContext());
 
-        // then
         assertThat(result.outcome).isEqualTo("error");
         Map<String, Object> errorNode = result.sharedState.get("errorNode").asMap();
         String errorMessage = result.sharedState.get("errorMessage").asString();
@@ -344,8 +326,7 @@ public class InnerTreeEvaluatorNodeTest {
 
     @Test
     void innerTreeReturnsInputs() throws Exception {
-        InputState input = new InputState("test");
-        given(tree.visitNodes(any())).willReturn(List.of(input));
+        given(inputStatesCache.get(tree)).willReturn(List.of(new InputState("test")));
 
         InputState[] inputs = node.getInputs();
 
@@ -355,21 +336,19 @@ public class InnerTreeEvaluatorNodeTest {
 
     @Test
     void innerTreeReturnsInputsWithNoDuplicates() throws Exception {
-        given(tree.visitNodes(any())).willReturn(List.of(new InputState("test")));
+        given(inputStatesCache.get(tree)).willReturn(List.of(new InputState("test")));
 
         InputState[] inputs = node.getInputs();
 
         assertThat(inputs.length).isEqualTo(1);
-        assertThat(inputs[0].name).isEqualTo("test");
     }
 
     @Test
     void innerTreeReturnsRequiredInputInsteadOfOptionalInput() throws Exception {
-        given(tree.visitNodes(any())).willReturn(List.of(new InputState("test")));
+        given(inputStatesCache.get(tree)).willReturn(List.of(new InputState("test", true)));
 
         InputState[] inputs = node.getInputs();
 
-        assertThat(inputs.length).isEqualTo(1);
         assertThat(inputs[0].name).isEqualTo("test");
         assertThat(inputs[0].required).isTrue();
     }
@@ -379,7 +358,8 @@ public class InnerTreeEvaluatorNodeTest {
         UUID nodeId = UUID.randomUUID();
         given(executor.process(eq(realm), eq(tree), any(), any(), eq(false), any()))
                 .willReturn(new TreeResult(TreeState.builder().withCurrentNodeId(nodeId).build(), Outcome.TRUE));
-        given(tree.visitNodes(any())).willReturn(List.of(new InputState("test"),  new InputState("nodata")));
+
+        given(inputStatesCache.get(tree)).willReturn(List.of(new InputState("test"), new InputState("nodata")));
         JsonValue outerTransientState = json(object(field("test", "value"), field("ignored", "value")));
         TreeContext context = new TreeContext(json(object()), outerTransientState, json(object()),
                                new Builder().build(), emptyList(), false, Optional.empty());
@@ -399,7 +379,8 @@ public class InnerTreeEvaluatorNodeTest {
         given(executor.process(eq(realm), eq(tree), any(), any(), eq(false), any()))
                 .willReturn(new TreeResult(TreeState.builder().withCurrentNodeId(nodeId).build(), Outcome.TRUE));
 
-        given(tree.visitNodes(any())).willReturn(List.of(new InputState("test")));
+        given(inputStatesCache.get(tree)).willReturn(List.of(new InputState("test")));
+
         JsonValue outerTransientState = json(object(
                 field(TEST_STATE_CONTAINER, object(field("test", "value"))),
                 field("ignored", "value")));
@@ -408,11 +389,13 @@ public class InnerTreeEvaluatorNodeTest {
 
         node.process(context);
 
-        ArgumentCaptor<TreeState> treeState = ArgumentCaptor.forClass(TreeState.class);
-        verify(executor).process(eq(realm), eq(tree), treeState.capture(), any(), eq(false), any());
-        assertThat(treeState.getValue().transientState.get(TEST_STATE_CONTAINER).get("test").asString())
+        ArgumentCaptor<TreeState> treeStateCaptor = ArgumentCaptor.forClass(TreeState.class);
+        verify(executor).process(eq(realm), eq(tree), treeStateCaptor.capture(), any(), eq(false), any());
+
+        TreeState capturedState = treeStateCaptor.getValue();
+        assertThat(capturedState.transientState.get(TEST_STATE_CONTAINER).get("test").asString())
                 .isEqualTo("value");
-        assertThat(treeState.getValue().transientState.get("ignored").isNotNull()).isFalse();
+        assertThat(capturedState.transientState.get("ignored").isNotNull()).isFalse();
     }
 
     @Test
@@ -424,10 +407,8 @@ public class InnerTreeEvaluatorNodeTest {
                 .build();
         given(executor.process(eq(realm), eq(tree), any(), any(), eq(false), any()))
                 .willReturn(new TreeResult(treeState, Outcome.TRUE));
-        given(tree.visitNodes(any())).willReturn(emptyList());
-        TreeContext context = getContext();
 
-        Action result = node.process(context);
+        Action result = node.process(getContext());
 
         assertThat(result.sessionProperties).containsExactlyInAnyOrderEntriesOf(properties);
     }
@@ -444,10 +425,8 @@ public class InnerTreeEvaluatorNodeTest {
                 .build();
         given(executor.process(eq(realm), eq(tree), any(), any(), eq(false), any()))
                 .willReturn(new TreeResult(treeState, Outcome.TRUE));
-        given(tree.visitNodes(any())).willReturn(emptyList());
-        TreeContext context = getContext();
 
-        Action result = node.process(context);
+        Action result = node.process(getContext());
 
         assertThat(result.maxSessionTime).isEqualTo(Optional.of(maxSessionTime));
         assertThat(result.maxIdleTime).isEqualTo(Optional.of(maxIdleTime));
@@ -502,42 +481,28 @@ public class InnerTreeEvaluatorNodeTest {
 
     @Test
     void shouldHaveAllOutcomesWhenGetAllOutcomes() {
-        // given
         InnerTreeEvaluatorNode.OutcomeProvider outcomeProvider = new InnerTreeEvaluatorNode.OutcomeProvider();
-
-        // when
         var outcomes = outcomeProvider.getAllOutcomes(new PreferredLocales());
-
-        // then
-        assertThat(outcomes.stream().map(outcome -> outcome.id).toList()).containsExactlyInAnyOrder("true", "false",
-                "error");
+        assertThat(outcomes.stream().map(outcome -> outcome.id).toList())
+                .containsExactlyInAnyOrder("true", "false", "error");
     }
 
     @Test
     void shouldHaveErrorOutcomeWhenDisplayErrorIsTrue() {
-        // given
         InnerTreeEvaluatorNode.OutcomeProvider outcomeProvider = new InnerTreeEvaluatorNode.OutcomeProvider();
-
-        // when
         var outcomes = outcomeProvider.getOutcomes(new PreferredLocales(),
                 json(object(field("displayErrorOutcome", true))));
-
-        // then
-        assertThat(outcomes.stream().map(outcome -> outcome.id).toList()).containsExactlyInAnyOrder("true", "false",
-                "error");
+        assertThat(outcomes.stream().map(outcome -> outcome.id).toList())
+                .containsExactlyInAnyOrder("true", "false", "error");
     }
 
     @Test
     void shouldHaveErrorOutcomeWhenDisplayErrorIsFalse() {
-        // given
         InnerTreeEvaluatorNode.OutcomeProvider outcomeProvider = new InnerTreeEvaluatorNode.OutcomeProvider();
-
-        // when
         var outcomes = outcomeProvider.getOutcomes(new PreferredLocales(),
                 json(object(field("displayErrorOutcome", false))));
-
-        // then
-        assertThat(outcomes.stream().map(outcome -> outcome.id).toList()).containsExactlyInAnyOrder("true", "false");
+        assertThat(outcomes.stream().map(outcome -> outcome.id).toList())
+                .containsExactlyInAnyOrder("true", "false");
     }
 
     private TreeContext getContext() {

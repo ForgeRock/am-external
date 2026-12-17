@@ -27,7 +27,7 @@
  */
 
 /*
- * Portions Copyrighted 2011-2025 Ping Identity Corporation
+ * Portions Copyrighted 2011-2026 Ping Identity Corporation
  * Portions Copyrighted 2015 Intellectual Reserve, Inc (IRI)
  */
 package org.forgerock.openam.radius.common;
@@ -48,6 +48,12 @@ public final class PacketFactory {
     private static final Logger LOG = Logger.getLogger(PacketFactory.class.getName());
 
     /**
+     * The minimum length of a radius packet per rfc 2865 section 3: the one octet code and id fields, the two octet
+     * length field, and the 16 octet authenticator field.
+     */
+    private static final int MIN_PACKET_LENGTH = 20;
+
+    /**
      * Make constructor private so that this utility class can not be instantiated.
      */
     private PacketFactory() {
@@ -57,38 +63,96 @@ public final class PacketFactory {
     /**
      * Unmarshalls from an array the octet format of rfc 2865 and creates the corresponding package and instantiates its
      * embedded authenticator and attributes.
+     * <p>
+     * Callers should pass only the bytes received for the packet. See OPENAM-29410.
      *
      * @param octets
      *            the array containing the on-the-wire bytes received for the packet.
-     * @return the packet type that represents the received bytes
+     * @return the packet type that represents the received bytes, or null if the declared packet length field is
+     *         malformed (shorter than the 20 octet packet header or longer than the received octets).
      */
     public static Packet toPacket(byte[] octets) {
-        // for old byte array approach we may have a array longer than packet so trim ByteBuffer down to just
+        // for old byte array approach we may have an array longer than packet so trim ByteBuffer down to just
         // packet length to prevent attribute parsing below from running off the end of the packet and onto unrelated
         // octets. length is 3rd/4th octets in big endian, network byte order.
+        if (octets == null || octets.length < MIN_PACKET_LENGTH) {
+            LOG.log(Level.WARNING, "Received octets are shorter than the minimum radius packet length of "
+                    + MIN_PACKET_LENGTH + " octets. Unable to handle packet.");
+            return null;
+        }
         int packetLen = octets[3] & 0xFF;
         packetLen |= ((octets[2] << 8) & 0xFF00);
 
+        if (packetLen < MIN_PACKET_LENGTH || packetLen > octets.length) {
+            LOG.log(Level.WARNING, "Packet length field '" + packetLen + "' is outside the valid range of "
+                    + MIN_PACKET_LENGTH + " to the number of received octets. Unable to handle packet.");
+            return null;
+        }
         return toPacket(ByteBuffer.wrap(octets, 0, packetLen));
     }
 
     /**
      * Unmarshalls from an ByteBuffer the octet format of rfc 2865 and creates the corresponding package and
      * instantiates its embedded authenticator and attributes.
+     * <p>
+     * This overload preserves legacy buffer-wide parsing. Use {@link #toPacket(ByteBuffer, boolean)} to apply the
+     * declared packet length when parsing attributes. See OPENAM-29410.
      *
      * @param data
      *            ByteBuffer containing the octets for the packet in on-the-wire-format.
      * @return the packet type representing the packet found in the buffer octets
      */
     public static Packet toPacket(ByteBuffer data) {
+        return toPacket(data, false);
+    }
+
+    /**
+     * Unmarshalls from an ByteBuffer the octet format of rfc 2865 and creates the corresponding package and
+     * instantiates its embedded authenticator and attributes, optionally honouring the packet's declared length
+     * field as the attribute parse span.
+     * <p>
+     * When {@code enforceDeclaredLength} is true, this method mutates the buffer's limit to the declared packet
+     * length; callers should not rely on the buffer's position or limit after parsing.
+     *
+     * @param data
+     *            ByteBuffer containing the octets for the packet in on-the-wire-format.
+     * @param enforceDeclaredLength
+     *            when true, attributes are parsed only up to the packet's declared length field and malformed lengths
+     *            are rejected. When false, attributes are parsed to the end of the buffer.
+     * @return the packet type representing the packet found in the buffer octets, or null when
+     *         enforceDeclaredLength is true and the declared length field is malformed (shorter than the 20 octet
+     *         packet header or longer than the received octets).
+     */
+    public static Packet toPacket(ByteBuffer data, boolean enforceDeclaredLength) {
+        if (enforceDeclaredLength && data.remaining() < MIN_PACKET_LENGTH) {
+            LOG.log(Level.WARNING, "Received octets are shorter than the minimum radius packet length of "
+                    + MIN_PACKET_LENGTH + " octets. Unable to handle packet.");
+            return null;
+        }
         // pull off the single octet packet type code field
         final byte code = data.get();
         // pull out the single octet packet id field, convert to unsigned solely for presentation when logging so
         // ids are all positive.
         final short id = (short) ((data.get()) & 0xFF);
         // pull out the two octet packet length field that indicates the total number of octest for the entire packet
-        // ie: (code, id, length, authenticator, and attribute fields)
-        final short datalen = data.getShort();
+        // ie: (code, id, length, authenticator, and attribute fields), convert to unsigned as shorts are signed.
+        final int datalen = (data.getShort()) & 0xFFFF;
+
+        if (enforceDeclaredLength) {
+            // Limit attribute parsing to the declared packet length.
+            if (datalen < MIN_PACKET_LENGTH) {
+                LOG.log(Level.WARNING, "Packet length field '" + datalen + "' is shorter than the minimum radius"
+                        + " packet length of " + MIN_PACKET_LENGTH + " octets. Unable to handle packet.");
+                return null;
+            }
+            final int packetEnd = data.position() - 4 + datalen;
+            if (packetEnd > data.limit()) {
+                LOG.log(Level.WARNING, "Packet length field '" + datalen + "' exceeds the number of received"
+                        + " octets. Unable to handle packet.");
+                return null;
+            }
+            data.limit(packetEnd);
+        }
 
         // read 16 octet authenticator field
         final byte[] authData = new byte[16];

@@ -11,9 +11,11 @@
  * Header, with the fields enclosed by brackets [] replaced by your own identifying
  * information: "Portions copyright [year] [name of copyright owner]".
  *
- * Copyright 2015-2025 Ping Identity Corporation.
+ * Copyright 2015-2026 Ping Identity Corporation.
  */
 package org.forgerock.openam.radius.server;
+
+import static com.sun.identity.shared.FeatureEnablementConstants.RADIUS_ENFORCE_DECLARED_PACKET_LENGTH;
 
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
@@ -28,6 +30,7 @@ import org.forgerock.util.thread.ExecutorServiceFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.iplanet.am.util.SystemPropertiesWrapper;
 import com.google.common.eventbus.EventBus;
 
 /**
@@ -55,6 +58,8 @@ public class RequestListenerFactory {
 
     private final MessageAuthenticatorCalculator messageAuthenticatorCalculator;
 
+    private final SystemPropertiesWrapper systemPropertiesWrapper;
+
     /**
      * Constructor.
      *
@@ -62,16 +67,19 @@ public class RequestListenerFactory {
      * @param eventBus is used to publish or register for notifications of RADIUS server events.
      * @param accessRequestHandlerFactory may be used to obtain access request handlers.
      * @param messageAuthenticatorCalculator used to calculate the Message-Authenticator attribute value.
+     * @param systemPropertiesWrapper provides access to the feature flag.
      */
     @Inject
     public RequestListenerFactory(ExecutorServiceFactory serviceFactory,
             @Named("RadiusEventBus") EventBus eventBus,
             AccessRequestHandlerFactory accessRequestHandlerFactory,
-            MessageAuthenticatorCalculator messageAuthenticatorCalculator) {
+            MessageAuthenticatorCalculator messageAuthenticatorCalculator,
+            SystemPropertiesWrapper systemPropertiesWrapper) {
         this.executorServiceFactory = serviceFactory;
         this.eventBus = eventBus;
         this.accessRequestHandlerFactory = accessRequestHandlerFactory;
         this.messageAuthenticatorCalculator = messageAuthenticatorCalculator;
+        this.systemPropertiesWrapper = systemPropertiesWrapper;
     }
 
     /**
@@ -92,7 +100,8 @@ public class RequestListenerFactory {
         final ExecutorService executorService = executorServiceFactory.createThreadPool(coreSize, maxSize, idleTimeout,
                 TimeUnit.SECONDS, queue, "RadiusRequestHandler");
         return new RadiusRequestListener(serviceConfig, executorService, eventBus, accessRequestHandlerFactory,
-                messageAuthenticatorCalculator);
+                messageAuthenticatorCalculator,
+                systemPropertiesWrapper.getAsBoolean(RADIUS_ENFORCE_DECLARED_PACKET_LENGTH, true));
     }
 
 

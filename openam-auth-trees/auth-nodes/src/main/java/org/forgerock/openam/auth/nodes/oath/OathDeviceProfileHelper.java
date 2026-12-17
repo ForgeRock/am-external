@@ -11,7 +11,7 @@
  * Header, with the fields enclosed by brackets [] replaced by your own identifying
  * information: "Portions copyright [year] [name of copyright owner]".
  *
- * Copyright 2020-2025 Ping Identity Corporation.
+ * Copyright 2020-2026 Ping Identity Corporation.
  */
 
 package org.forgerock.openam.auth.nodes.oath;
@@ -29,7 +29,10 @@ import org.forgerock.openam.core.rest.devices.DeviceJsonUtils;
 import org.forgerock.openam.core.rest.devices.DevicePersistenceException;
 import org.forgerock.openam.core.rest.devices.oath.OathDeviceSettings;
 import org.forgerock.openam.core.rest.devices.oath.UserOathDeviceProfileManager;
+import org.forgerock.openam.utils.CollectionUtils;
 import org.forgerock.openam.utils.RecoveryCodeGenerator;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import com.google.inject.assistedinject.Assisted;
 import com.sun.identity.idm.AMIdentity;
@@ -38,6 +41,8 @@ import com.sun.identity.idm.AMIdentity;
  * Helper methods to deal with OathDeviceSettings.
  */
 public class OathDeviceProfileHelper extends MultiFactorDeviceProfileHelper<OathDeviceSettings> {
+
+    private static final Logger logger = LoggerFactory.getLogger(OathDeviceProfileHelper.class);
 
     private final UserOathDeviceProfileManager userOathDeviceProfileManager;
 
@@ -81,8 +86,7 @@ public class OathDeviceProfileHelper extends MultiFactorDeviceProfileHelper<Oath
         try {
             List<String> recoveryCodes = Collections.emptyList();
             if (generateRecoveryCodes) {
-                recoveryCodes = generateRecoveryCodes();
-                deviceSettings.setRecoveryCodes(recoveryCodes);
+                recoveryCodes = generateAndAttachRecoveryCodes(deviceSettings);
             }
 
             deviceProfileManager.saveDeviceProfile(identity.getName(), realm.asPath(), deviceSettings);
@@ -111,6 +115,26 @@ public class OathDeviceProfileHelper extends MultiFactorDeviceProfileHelper<Oath
         } catch (DevicePersistenceException e) {
             throw new NodeProcessException("Unable to store device profile", e);
         }
+    }
+
+    /**
+     * Generate recovery codes if absent and attach them to the provided device settings.
+     *
+     * @param deviceSettings the device settings to mutate.
+     * @return newly generated recovery codes, or empty when recovery codes already exist.
+     * @throws NodeProcessException if recovery code generation fails.
+     */
+    public List<String> generateAndAttachRecoveryCodes(OathDeviceSettings deviceSettings)
+            throws NodeProcessException {
+        if (CollectionUtils.isNotEmpty(deviceSettings.getRecoveryCodes())) {
+            // Existing codes are persisted in storage format and cannot be safely re-displayed.
+            logger.debug("Device already has recovery codes; skipping generation and returning none to display.");
+            return Collections.emptyList();
+        }
+
+        List<String> recoveryCodes = generateRecoveryCodes();
+        deviceSettings.setRecoveryCodes(recoveryCodes);
+        return recoveryCodes;
     }
 
     /**

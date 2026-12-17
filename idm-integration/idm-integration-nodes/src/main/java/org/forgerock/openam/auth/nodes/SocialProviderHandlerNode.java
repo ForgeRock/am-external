@@ -11,7 +11,7 @@
  * Header, with the fields enclosed by brackets [] replaced by your own identifying
  * information: "Portions copyright [year] [name of copyright owner]".
  *
- * Copyright 2020-2025 Ping Identity Corporation.
+ * Copyright 2020-2026 Ping Identity Corporation.
  */
 
 package org.forgerock.openam.auth.nodes;
@@ -56,6 +56,7 @@ import javax.inject.Inject;
 import javax.security.auth.callback.Callback;
 
 import org.forgerock.am.identity.application.LegacyIdentityService;
+import org.forgerock.am.identity.application.ReservedUsernameValidator;
 import org.forgerock.am.identity.persistence.IdentityStore;
 import org.forgerock.json.JsonValue;
 import org.forgerock.oauth.DataStore;
@@ -141,6 +142,7 @@ public class SocialProviderHandlerNode implements Node {
     private final ScriptEvaluator<LegacyScriptBindings> scriptEvaluator;
     private final Config config;
     private final IdmIntegrationService idmIntegrationService;
+    private final ReservedUsernameValidator reservedUsernameValidator;
     private final AuthScriptUtilities authScriptUtils;
 
     /**
@@ -153,6 +155,7 @@ public class SocialProviderHandlerNode implements Node {
      * @param realm                  the realm context
      * @param scriptEvaluatorFactory factory for ScriptEvaluators
      * @param idmIntegrationService  service that provides connectivity to IDM
+     * @param reservedUsernameValidator validator used to detect reserved usernames
      * @param authScriptUtils        utilities for scripted nodes
      */
     @Inject
@@ -163,6 +166,7 @@ public class SocialProviderHandlerNode implements Node {
             @Assisted Realm realm,
             ScriptEvaluatorFactory scriptEvaluatorFactory,
             IdmIntegrationService idmIntegrationService,
+            ReservedUsernameValidator reservedUsernameValidator,
             AuthScriptUtilities authScriptUtils
     ) {
         this.config = config;
@@ -172,6 +176,7 @@ public class SocialProviderHandlerNode implements Node {
         this.realm = realm;
         this.scriptEvaluator = scriptEvaluatorFactory.create(SOCIAL_IDP_PROFILE_TRANSFORMATION);
         this.idmIntegrationService = idmIntegrationService;
+        this.reservedUsernameValidator = reservedUsernameValidator;
         this.authScriptUtils = authScriptUtils;
     }
 
@@ -392,6 +397,14 @@ public class SocialProviderHandlerNode implements Node {
             resolvedId = user.isPresent()
                     ? user.get().get(config.usernameAttribute()).asString()
                     : objectData.get(config.usernameAttribute()).asString();
+        }
+
+        if (resolvedId != null && reservedUsernameValidator.isReservedUsername(resolvedId)) {
+            logger.warn("Social login resolved to a username that refers to a reserved user; refusing to continue");
+            throw new NodeProcessException("Social login resolved to a reserved username");
+        }
+
+        if (!contextId.isPresent()) {
             idmIntegrationService.storeAttributeInState(context.sharedState, config.usernameAttribute(),
                     resolvedId);
         }

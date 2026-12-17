@@ -11,7 +11,7 @@
  * Header, with the fields enclosed by brackets [] replaced by your own identifying
  * information: "Portions copyright [year] [name of copyright owner]".
  *
- * Copyright 2019-2025 Ping Identity Corporation.
+ * Copyright 2019-2026 Ping Identity Corporation.
  */
 
 package org.forgerock.openam.auth.nodes.x509;
@@ -165,7 +165,12 @@ public class CertificateCollectorNode implements Node {
                 String httpHeaderName = config.clientCertificateHttpHeaderName()
                         .orElseThrow(() -> new IllegalStateException(
                                         "Missing Client Certificate Http Header Name attribute value"));
-                allCerts = getPortalStyleCert(context.request.headers, httpHeaderName);
+                if (isHostTrusted(trustedRemoteHosts, context.request.clientIp)) {
+                    allCerts = getPortalStyleCert(context.request.headers, httpHeaderName);
+                } else {
+                    logger.debug("Certificate collection method is EITHER and the client is not a trusted remote "
+                            + "host, not collecting the certificate from the HTTP header");
+                }
             }
         }
 

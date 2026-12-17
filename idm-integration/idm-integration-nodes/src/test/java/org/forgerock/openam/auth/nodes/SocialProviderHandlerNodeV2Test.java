@@ -11,7 +11,7 @@
  * Header, with the fields enclosed by brackets [] replaced by your own identifying
  * information: "Portions copyright [year] [name of copyright owner]".
  *
- * Copyright 2023-2025 Ping Identity Corporation.
+ * Copyright 2023-2026 Ping Identity Corporation.
  */
 
 package org.forgerock.openam.auth.nodes;
@@ -53,7 +53,7 @@ public class SocialProviderHandlerNodeV2Test extends SocialProviderHandlerNodeTe
     protected void setNodeField() {
         node = new SocialProviderHandlerNodeV2((SocialProviderHandlerNodeV2.Config) config, authModuleHelper,
                 providerConfigStore, identityService, realm,
-                scriptEvaluatorFactory, idmIntegrationService, authScriptUtilities);
+                scriptEvaluatorFactory, idmIntegrationService, reservedUsernameValidator, authScriptUtilities);
     }
 
     @Test

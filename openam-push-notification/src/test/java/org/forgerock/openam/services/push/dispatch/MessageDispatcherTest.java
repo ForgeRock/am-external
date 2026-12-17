@@ -11,12 +11,13 @@
  * Header, with the fields enclosed by brackets [] replaced by your own identifying
  * information: "Portions copyright [year] [name of copyright owner]".
  *
- * Copyright 2016-2025 Ping Identity Corporation.
+ * Copyright 2016-2026 Ping Identity Corporation.
  */
 package org.forgerock.openam.services.push.dispatch;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.forgerock.json.JsonValue.field;
 import static org.forgerock.json.JsonValue.json;
 import static org.forgerock.json.JsonValue.object;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -27,8 +28,11 @@ import static org.mockito.BDDMockito.times;
 import static org.mockito.BDDMockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.Set;
 
+import org.assertj.core.api.ThrowingConsumer;
 import org.forgerock.am.cts.CTSPersistentStore;
 import org.forgerock.am.cts.api.tokens.Token;
 import org.forgerock.am.cts.api.tokens.TokenFactory;
@@ -36,16 +40,33 @@ import org.forgerock.am.cts.api.tokens.TokenType;
 import org.forgerock.am.cts.exceptions.CoreTokenException;
 import org.forgerock.am.cts.utils.JSONSerialisation;
 import org.forgerock.json.JsonValue;
+import org.forgerock.json.resource.BadRequestException;
 import org.forgerock.json.resource.NotFoundException;
 import org.forgerock.openam.services.push.MessageId;
 import org.forgerock.openam.services.push.dispatch.handlers.ClusterMessageHandler;
+import org.forgerock.openam.services.push.dispatch.predicates.Predicate;
+import org.forgerock.openam.services.push.dispatch.predicates.PredicateNotMetException;
+import org.forgerock.openam.services.push.dispatch.predicates.PushNumberChallengeResponsePredicate;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
+import org.mockito.Mockito;
+import org.slf4j.LoggerFactory;
 
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
 
+import com.iplanet.am.util.SystemProperties;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+
 public class MessageDispatcherTest {
+
+    private static final String KNOWN_PREDICATE_CLASS =
+            "org.forgerock.openam.services.push.dispatch.predicates.SignedJwtVerificationPredicate";
 
     private final Cache<MessageId, MessagePromise> cache = CacheBuilder.newBuilder().build();
     private final MessageId messageId = mock(MessageId.class);
@@ -60,7 +81,15 @@ public class MessageDispatcherTest {
     @BeforeEach
     void setUp() {
         when(tokenFactory.create(anyString(), any(TokenType.class))).thenReturn(token);
-        messageDispatcher = new MessageDispatcher(cache, persistentStore, jsonSerialisation, 120, tokenFactory);
+        messageDispatcher = new MessageDispatcher(cache, persistentStore, jsonSerialisation, 120, tokenFactory,
+                Collections.emptySet(), "/");
+    }
+
+    @Test
+    void everyBuiltInPredicateClassNameResolvesToAPredicate() throws Exception {
+        for (String name : MessageDispatcher.BUILT_IN_PREDICATE_CLASSES) {
+            Class.forName(name).asSubclass(Predicate.class);
+        }
     }
 
     @Test
@@ -107,6 +136,7 @@ public class MessageDispatcherTest {
         given(messageId.toString()).willReturn("messageId");
         Token token = mock(Token.class);
         ClusterMessageHandler mockHandler = mock(ClusterMessageHandler.class);
+        given(token.getType()).willReturn(TokenType.PUSH);
         given(token.getBlob()).willReturn(json(object()).toString().getBytes());
         given(persistentStore.read("messageId")).willReturn(token);
 
@@ -204,5 +234,265 @@ public class MessageDispatcherTest {
 
         //then
         assertThat(cache.asMap()).isEmpty();
+    }
+
+    @Test
+    void shouldThrowExceptionGivenNumberChallengeNotMatchedAndMessageExpectedLocally() throws Exception {
+        //given
+        given(jsonSerialisation.serialise(any())).willReturn("{ }");
+        given(messageId.toString()).willReturn("AUTHENTICATE:badger");
+        Predicate predicate = mock(PushNumberChallengeResponsePredicate.class);
+        given(predicate.perform(any())).willReturn(false);
+        messageDispatcher.expectLocally(messageId, Set.of(predicate));
+
+        //when - then
+        assertThatThrownBy(() -> messageDispatcher.handle(messageId, json(object()), mockMessageHandler))
+                .isInstanceOf(PredicateNotMetException.class)
+                .hasMessage("Number challenge predicate was not matched. Message denied.");
+    }
+
+    @Test
+    void shouldThrowExceptionGivenNumberChallengeNotMatchedAndFallbackToCTS() throws Exception {
+        //given
+        given(jsonSerialisation.serialise(any())).willReturn("{ }");
+        given(messageId.toString()).willReturn("messageId");
+        Predicate predicate = mock(PushNumberChallengeResponsePredicate.class);
+        given(predicate.perform(any())).willReturn(false);
+        messageDispatcher.expectInCluster(messageId, Set.of(predicate));
+
+        String value = json(object(field("answer", "50"), field("location", "jwt"))).toString();
+        JsonValue predicates = json(object(field(
+                "org.forgerock.openam.services.push.dispatch.predicates.PushNumberChallengeResponsePredicate",
+                value)));
+        Token token = mock(Token.class);
+        given(token.getType()).willReturn(TokenType.PUSH);
+        given(token.getBlob()).willReturn(predicates.toString().getBytes());
+        given(persistentStore.read("messageId")).willReturn(token);
+        given(jsonSerialisation.deserialise(any(), any())).willReturn(predicate);
+
+        //when - then
+        assertThatThrownBy(() -> messageDispatcher.handle(messageId, json(object()), mockMessageHandler))
+                .isInstanceOf(PredicateNotMetException.class)
+                .hasMessage("Number challenge predicate was not matched. Message denied.");
+    }
+
+    @Test
+    void handleViaCtsShouldThrowNotFoundWhenTokenTypeIsNotPush() throws Exception {
+        //given
+        given(messageId.toString()).willReturn("messageId");
+        Token token = mock(Token.class);
+        given(token.getType()).willReturn(TokenType.SESSION);
+        given(persistentStore.read("messageId")).willReturn(token);
+
+        //when - then
+        assertThatThrownBy(() -> messageDispatcher.handle(messageId, json(object()), mockMessageHandler))
+                .isInstanceOf(NotFoundException.class);
+    }
+
+    @Test
+    void handleViaCtsShouldRejectUnknownPredicateClassWithBadRequestWhenAllowlistIsEnabled() throws Exception {
+        //given
+        MessageDispatcher allowlistEnabled = new MessageDispatcher(
+                cache, persistentStore, jsonSerialisation, 120, tokenFactory,
+                Collections.emptySet(), "/");
+
+        given(messageId.toString()).willReturn("messageId");
+        Token token = mock(Token.class);
+        given(token.getType()).willReturn(TokenType.PUSH);
+        given(token.getBlob()).willReturn(
+                json(object(field("java.lang.String", "test-value"))).toString().getBytes());
+        given(persistentStore.read("messageId")).willReturn(token);
+
+        try (MockedStatic<SystemProperties> sysPropsMock = Mockito.mockStatic(SystemProperties.class)) {
+            sysPropsMock.when(() -> SystemProperties.getAsBoolean("am.push.predicate.allowlist.enabled", true))
+                    .thenReturn(true);
+
+            //when - then
+            assertThatThrownBy(() -> allowlistEnabled.handle(messageId, json(object()), mockMessageHandler))
+                    .isInstanceOf(BadRequestException.class)
+                    .hasMessageContaining("Push request rejected");
+
+            verify(jsonSerialisation, times(0)).deserialise(any(), any());
+        }
+    }
+
+    @Test
+    void handleViaCtsShouldAllowKnownPredicateClassWhenAllowlistIsEnabled() throws Exception {
+        //given
+        MessageDispatcher allowlistEnabled = new MessageDispatcher(
+                cache, persistentStore, jsonSerialisation, 120, tokenFactory,
+                Collections.emptySet(), "/");
+
+        given(messageId.toString()).willReturn("messageId");
+        Token token = mock(Token.class);
+        given(token.getType()).willReturn(TokenType.PUSH);
+        given(token.getBlob()).willReturn(
+                json(object(field(KNOWN_PREDICATE_CLASS, "{}"))).toString().getBytes());
+        given(persistentStore.read("messageId")).willReturn(token);
+        Predicate predicate = mock(Predicate.class);
+        given(predicate.perform(any())).willReturn(true);
+        given(jsonSerialisation.deserialise(any(), any())).willReturn(predicate);
+
+        try (MockedStatic<SystemProperties> sysPropsMock = Mockito.mockStatic(SystemProperties.class)) {
+            sysPropsMock.when(() -> SystemProperties.getAsBoolean("am.push.predicate.allowlist.enabled", true))
+                    .thenReturn(true);
+
+            //when
+            allowlistEnabled.handle(messageId, json(object()), mockMessageHandler);
+
+            //then
+            verify(mockMessageHandler, times(1)).update(any(Token.class), any(JsonValue.class));
+        }
+    }
+
+    @Test
+    void handleViaCtsShouldAllowAdditionalConfiguredClassWhenAllowlistIsEnabled() throws Exception {
+        //given
+        String customClass = "com.example.CustomPredicate";
+        MessageDispatcher allowlistEnabled = new MessageDispatcher(
+                cache, persistentStore, jsonSerialisation, 120, tokenFactory,
+                Collections.singleton(customClass), "/");
+
+        given(messageId.toString()).willReturn("messageId");
+        Token token = mock(Token.class);
+        given(token.getType()).willReturn(TokenType.PUSH);
+        given(token.getBlob()).willReturn(
+                json(object(field(customClass, "{}"))).toString().getBytes());
+        given(persistentStore.read("messageId")).willReturn(token);
+
+        try (MockedStatic<SystemProperties> sysPropsMock = Mockito.mockStatic(SystemProperties.class)) {
+            sysPropsMock.when(() -> SystemProperties.getAsBoolean("am.push.predicate.allowlist.enabled", true))
+                    .thenReturn(true);
+
+            assertThatThrownBy(() -> allowlistEnabled.handle(messageId, json(object()), mockMessageHandler))
+                    .isInstanceOf(NotFoundException.class)
+                    .isNotInstanceOf(BadRequestException.class);
+
+            verify(jsonSerialisation, times(0)).deserialise(any(), any());
+        }
+    }
+
+    @Test
+    void handleViaCtsShouldPreservePreExistingBehaviourWhenAllowlistIsDisabled() throws Exception {
+        //given
+        try (MockedStatic<SystemProperties> sysPropsMock = Mockito.mockStatic(SystemProperties.class)) {
+            sysPropsMock.when(() -> SystemProperties.getAsBoolean("am.push.predicate.allowlist.enabled", true))
+                    .thenReturn(false);
+
+            given(messageId.toString()).willReturn("messageId");
+            Token token = mock(Token.class);
+            given(token.getType()).willReturn(TokenType.PUSH);
+            given(token.getBlob()).willReturn(
+                    json(object(field("com.example.UnknownClass", "{}"))).toString().getBytes());
+            given(persistentStore.read("messageId")).willReturn(token);
+
+            //when - then (allowlist explicitly disabled)
+            assertThatThrownBy(() -> messageDispatcher.handle(messageId, json(object()), mockMessageHandler))
+                    .isInstanceOf(NotFoundException.class);
+        }
+    }
+
+    @Test
+    void handleViaCtsShouldRejectUnknownPredicateClassByDefaultWhenPropertyIsUnset() throws Exception {
+        //given - the allowlist now enforces by default when the property is not set
+        given(messageId.toString()).willReturn("messageId");
+        Token token = mock(Token.class);
+        given(token.getType()).willReturn(TokenType.PUSH);
+        given(token.getBlob()).willReturn(
+                json(object(field("java.lang.String", "test-value"))).toString().getBytes());
+        given(persistentStore.read("messageId")).willReturn(token);
+
+        //when - then
+        assertThatThrownBy(() -> messageDispatcher.handle(messageId, json(object()), mockMessageHandler))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("Push request rejected");
+
+        verify(jsonSerialisation, times(0)).deserialise(any(), any());
+    }
+
+    @Test
+    void handleViaCtsShouldThrowClassCastExceptionWhenAllowlistedClassIsNotPredicateSubtype() throws Exception {
+        // java.lang.String is guaranteed to be on the classpath but is not a Predicate subtype.
+        // This test documents that asSubclass(Predicate.class) currently throws ClassCastException
+        // as an unhandled RuntimeException when the class name passes the allowlist but the class
+        // is not a valid Predicate implementation. A follow-up fix should convert this to a
+        // BadRequestException (or NotFoundException) to avoid a 500 response in production.
+        String nonPredicateClass = "java.lang.String";
+        MessageDispatcher allowlistEnabled = new MessageDispatcher(
+                cache, persistentStore, jsonSerialisation, 120, tokenFactory,
+                Collections.singleton(nonPredicateClass), "/");
+
+        given(messageId.toString()).willReturn("messageId");
+        Token token = mock(Token.class);
+        given(token.getType()).willReturn(TokenType.PUSH);
+        given(token.getBlob()).willReturn(
+                json(object(field(nonPredicateClass, "{}"))).toString().getBytes());
+        given(persistentStore.read("messageId")).willReturn(token);
+
+        try (MockedStatic<SystemProperties> sysPropsMock = Mockito.mockStatic(SystemProperties.class)) {
+            sysPropsMock.when(() -> SystemProperties.getAsBoolean("am.push.predicate.allowlist.enabled", true))
+                    .thenReturn(true);
+
+            //when - then
+            assertThatThrownBy(() -> allowlistEnabled.handle(messageId, json(object()), mockMessageHandler))
+                    .isInstanceOf(ClassCastException.class);
+        }
+    }
+
+    private class FakePredicate implements Predicate {
+        @Override
+        public boolean perform(JsonValue content) {
+            return false;
+        }
+
+        @Override
+        public String jsonify() {
+            return "";
+        }
+    }
+
+    @Test
+    void handleViaCtsShouldWarnOncePerUnknownPredicateClassWhenAllowlistIsDisabled() throws Exception {
+        //given
+        try (MockedStatic<SystemProperties> sysPropsMock = Mockito.mockStatic(SystemProperties.class)) {
+            sysPropsMock.when(() -> SystemProperties.getAsBoolean("am.push.predicate.allowlist.enabled", true))
+                    .thenReturn(false);
+
+            ListAppender<ILoggingEvent> appender = new ListAppender<>();
+            appender.start();
+            ((Logger) LoggerFactory.getLogger(MessageDispatcher.class)).addAppender(appender);
+            try {
+                String nonPredicateClass = FakePredicate.class.getName();
+                given(messageId.toString()).willReturn("messageId");
+                Token token = mock(Token.class);
+                given(token.getType()).willReturn(TokenType.PUSH);
+                given(token.getBlob()).willReturn(
+                        json(object(field(nonPredicateClass, "{}")))
+                                .toString().getBytes());
+                given(persistentStore.read("messageId")).willReturn(token);
+                Predicate predicate = mock(Predicate.class);
+                given(predicate.perform(any())).willReturn(true);
+                given(jsonSerialisation.deserialise(any(), any())).willReturn(predicate);
+
+                //when — no exception: allowlist disabled means unknown predicates warn but do not block
+                ThrowingConsumer<ILoggingEvent> warningLogMatcher = event -> {
+                    assertThat(event.getLevel()).isEqualTo(Level.WARN);
+                    assertThat(event.getFormattedMessage()).isEqualTo(
+                            "am.push.predicate.allowlist: Predicate class "
+                                    + nonPredicateClass + " in realm /"
+                                    + " is not on the push predicate allowlist.");
+                };
+
+                messageDispatcher.handle(messageId, json(object()), mockMessageHandler);
+                assertThat(appender.list).anySatisfy(warningLogMatcher);
+
+                appender.list.clear();
+                messageDispatcher.handle(messageId, json(object()), mockMessageHandler);
+                assertThat(appender.list).noneSatisfy(warningLogMatcher);
+
+            } finally {
+                ((Logger) LoggerFactory.getLogger(MessageDispatcher.class)).detachAppender(appender);
+            }
+        }
     }
 }

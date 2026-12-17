@@ -11,7 +11,7 @@
  * Header, with the fields enclosed by brackets [] replaced by your own identifying
  * information: "Portions copyright [year] [name of copyright owner]".
  *
- * Copyright 2023-2025 Ping Identity Corporation.
+ * Copyright 2023-2026 Ping Identity Corporation.
  */
 
 package org.forgerock.openam.auth.nodes;
@@ -135,7 +135,7 @@ public class DeviceBindingNodeTest {
     }
 
     @Test
-    void testUserNotActive() throws NodeProcessException, IdRepoException, SSOException {
+    void testUserNotActive() throws IdRepoException, SSOException {
         JsonValue sharedState = json(object(field(USERNAME, "bob"), field(REALM, "/realm")));
         JsonValue transientState = json(object());
         given(amIdentity.isActive()).willReturn(false);
@@ -144,6 +144,8 @@ public class DeviceBindingNodeTest {
         assertThatThrownBy(() -> node.process(getContext(sharedState, transientState, emptyList())))
                 .isInstanceOf(NodeProcessException.class)
                 .hasMessage("Failed to lookup user");
+        assertThat(node.getAuditEntryDetail().get("failureReason").asString())
+                .isEqualTo("User does not exist or inactive");
     }
 
     @Test
@@ -183,6 +185,20 @@ public class DeviceBindingNodeTest {
         //Then
         assertThat(result.outcome).isEqualTo("my_custom_outcome");
         assertThat(result.callbacks).isEmpty();
+    }
+
+    @Test
+    void testErrorOutcome() throws NodeProcessException, DevicePersistenceException {
+        //Given
+        JsonValue sharedState = json(object(field(USERNAME, "bob"), field(REALM, "/realm")));
+        JsonValue transientState = json(object());
+        given(deviceBindingManager.getDeviceProfiles(any(), any())).willThrow(new DevicePersistenceException("f"));
+
+        //When
+        node.process(getContext(sharedState, transientState, List.of()));
+
+        //Then
+        assertThat(node.getAuditEntryDetail().get("failureReason").asString()).isEqualTo("f");
     }
 
     private TreeContext getContext(JsonValue sharedState, JsonValue transientState,

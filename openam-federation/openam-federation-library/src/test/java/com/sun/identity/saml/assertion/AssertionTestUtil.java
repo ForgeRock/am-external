@@ -11,7 +11,7 @@
  * Header, with the fields enclosed by brackets [] replaced by your own identifying
  * information: "Portions copyright [year] [name of copyright owner]".
  *
- * Copyright 2018-2025 Ping Identity Corporation.
+ * Copyright 2018-2026 Ping Identity Corporation.
  */
 package com.sun.identity.saml.assertion;
 
@@ -28,11 +28,15 @@ import java.util.Set;
 class AssertionTestUtil {
 
     static String getSignedWSFedAssertionXml() throws Exception {
+        return getSignedWSFedAssertionXml("TestUser");
+    }
+
+    static String getSignedWSFedAssertionXml(String subjectName) throws Exception {
         List<String> targets = new ArrayList<>();
         targets.add("urn:federation:MicrosoftOnline");
         AudienceRestrictionCondition arc = new AudienceRestrictionCondition(targets);
 
-        Subject sub = new Subject(new NameIdentifier("TestUser", "", "http://schemas.xmlsoap.org/claims/UPN"));
+        Subject sub = new Subject(new NameIdentifier(subjectName, "", "http://schemas.xmlsoap.org/claims/UPN"));
         sub.setSubjectConfirmation(new SubjectConfirmation(CONFIRMATION_METHOD_BEARER));
 
         Set<Statement> statements = new HashSet<Statement>(1);

@@ -11,7 +11,7 @@
  * Header, with the fields enclosed by brackets [] replaced by your own identifying
  * information: "Portions copyright [year] [name of copyright owner]".
  *
- * Copyright 2023-2025 Ping Identity Corporation.
+ * Copyright 2023-2026 Ping Identity Corporation.
  */
 
 package org.forgerock.openam.auth.nodes;
@@ -26,15 +26,16 @@ import java.util.ResourceBundle;
 import javax.inject.Inject;
 
 import org.forgerock.am.identity.application.LegacyIdentityService;
+import org.forgerock.am.identity.application.ReservedUsernameValidator;
 import org.forgerock.oauth.DataStore;
 import org.forgerock.oauth.OAuthClient;
 import org.forgerock.openam.auth.node.api.Action;
+import org.forgerock.openam.auth.node.api.AuthScriptUtilities;
 import org.forgerock.openam.auth.node.api.InputState;
 import org.forgerock.openam.auth.node.api.Node;
 import org.forgerock.openam.auth.node.api.NodeProcessException;
 import org.forgerock.openam.auth.node.api.NodeState;
 import org.forgerock.openam.auth.node.api.TreeContext;
-import org.forgerock.openam.auth.node.api.AuthScriptUtilities;
 import org.forgerock.openam.auth.nodes.oauth.SocialOAuth2Helper;
 import org.forgerock.openam.core.realms.Realm;
 import org.forgerock.openam.integration.idm.IdmIntegrationService;
@@ -67,15 +68,16 @@ public class SocialProviderHandlerNodeV2 extends SocialProviderHandlerNode {
      * @param realm                  the realm context
      * @param scriptEvaluatorFactory factory for ScriptEvaluators
      * @param idmIntegrationService  service that provides connectivity to IDM
+     * @param reservedUsernameValidator validator used to detect reserved usernames
      * @param authScriptUtils        utilities for scripted nodes
      */
     @Inject
     public SocialProviderHandlerNodeV2(@Assisted Config config, SocialOAuth2Helper authModuleHelper,
             SocialIdentityProviders providerConfigStore, LegacyIdentityService identityService, @Assisted Realm realm,
             ScriptEvaluatorFactory scriptEvaluatorFactory, IdmIntegrationService idmIntegrationService,
-            AuthScriptUtilities authScriptUtils) {
+            ReservedUsernameValidator reservedUsernameValidator, AuthScriptUtilities authScriptUtils) {
         super(config, authModuleHelper, providerConfigStore, identityService, realm, scriptEvaluatorFactory,
-                idmIntegrationService, authScriptUtils);
+                idmIntegrationService, reservedUsernameValidator, authScriptUtils);
     }
 
     @Override

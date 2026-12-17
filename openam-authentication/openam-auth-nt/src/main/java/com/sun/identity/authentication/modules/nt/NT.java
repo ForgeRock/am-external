@@ -24,16 +24,18 @@
  *
  * $Id: NT.java,v 1.6 2009/03/03 06:00:35 si224302 Exp $
  *
- * Portions Copyrighted 2011-2025 Ping Identity Corporation.
+ * Portions Copyrighted 2011-2026 Ping Identity Corporation.
  */
 package com.sun.identity.authentication.modules.nt;
 
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.io.UnsupportedEncodingException;
+import java.nio.file.Files;
 import java.security.Principal;
 import java.util.Map;
 import java.util.ResourceBundle;
@@ -42,8 +44,6 @@ import javax.security.auth.Subject;
 import javax.security.auth.callback.Callback;
 import javax.security.auth.callback.NameCallback;
 import javax.security.auth.callback.PasswordCallback;
-
-import org.forgerock.openam.secrets.SecretsUtils;
 
 import com.iplanet.am.util.SystemProperties;
 import com.sun.identity.authentication.spi.AMLoginModule;
@@ -209,9 +209,7 @@ public class NT extends AMLoginModule {
         }
         File tmpFile = null;
         try {
-            // Create the tmpFile
-            tmpFile = File.createTempFile("username","pwd");
-            SecretsUtils.lockDownFilePermissions(tmpFile.toPath());
+            tmpFile = createCredentialsFile();
             FileOutputStream fw = new FileOutputStream(tmpFile);
             OutputStreamWriter dos = new OutputStreamWriter(fw, "ISO-8859-1");
             dos.write("username = " + userName + "\n");
@@ -330,6 +328,15 @@ public class NT extends AMLoginModule {
                          pwd, 0, tmpPassword.length);
         ((PasswordCallback)cbk).clearPassword();
         return new String(pwd);
+    }
+
+    /**
+     * The file the user name and password are handed to the authentication helper in. It sits in
+     * the shared temporary directory, so on POSIX filesystems it is created readable by the
+     * server's own account only.
+     */
+    static File createCredentialsFile() throws IOException {
+        return Files.createTempFile("ntauth", ".pwd").toFile();
     }
 
     /**
